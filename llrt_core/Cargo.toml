@@ -5,12 +5,33 @@ edition = "2021"
 license-file = "LICENSE"
 
 [features]
-default = ["macro", "tls-ring", "crypto-rust"]
+default = ["macro", "tls-ring", "crypto-rust", "full"]
 lambda = []
 no-sdk = []
 uncompressed = []
 macro = ["rquickjs/macro"]
 bindgen = ["rquickjs/bindgen"]
+
+# Full native build with all modules and networking
+full = [
+  "dep:hyper",
+  "dep:http-body-util",
+  "dep:rustls",
+  "dep:rustls-pemfile",
+  "dep:terminal_size",
+  "zstd",
+  "llrt_modules/base",
+  "llrt_modules/console",
+  "llrt_utils/fs",
+]
+
+# Wasm-compatible subset (no networking, TLS, or native process support)
+wasm = [
+  "llrt_modules/base-wasm",
+  "llrt_modules/crypto-rust",
+  "llrt_utils/fs",
+  "uncompressed",
+]
 
 # TLS crypto backend features
 tls-ring = ["rustls/ring", "llrt_modules/tls-ring"]
@@ -31,9 +52,8 @@ openssl-vendored = ["openssl/vendored"]
 
 [dependencies]
 bytes = { version = "1", default-features = false }
-home = { version = "0.5", default-features = false }
-http-body-util = { version = "0.1", default-features = false }
-hyper = { version = "1", default-features = false }
+http-body-util = { version = "0.1", default-features = false, optional = true }
+hyper = { version = "1", default-features = false, optional = true }
 itoa = { version = "1", default-features = false }
 jiff = { version = "0.2" }
 libc = { version = "0.2", default-features = false }
@@ -42,9 +62,11 @@ llrt_encoding = { path = "../libs/llrt_encoding" }
 llrt_hooking = { path = "../libs/llrt_hooking" }
 llrt_json = { path = "../libs/llrt_json" }
 llrt_logging = { path = "../libs/llrt_logging" }
-llrt_modules = { path = "../llrt_modules", default-features = false, features = ["base", "console"] }
+llrt_modules = { path = "../llrt_modules", default-features = false }
 llrt_numbers = { path = "../libs/llrt_numbers" }
-llrt_utils = { path = "../libs/llrt_utils", features = ["all"] }
+llrt_utils = { path = "../libs/llrt_utils", default-features = false, features = [
+  "bytearray-buffer",
+] }
 once_cell = { version = "1", features = ["std"], default-features = false }
 phf = { version = "0.13", default-features = false }
 quick-xml = { version = "0.39", default-features = false }
@@ -59,14 +81,16 @@ rquickjs = { version = "0.11", features = [
 ], default-features = false }
 rustls = { version = "0.23", features = [
   "tls12",
-], default-features = false }
-rustls-pemfile = { version = "2", features = ["std"], default-features = false }
+], default-features = false, optional = true }
+rustls-pemfile = { version = "2", features = [
+  "std",
+], default-features = false, optional = true }
 ryu = { version = "1", default-features = false }
 simd-json = { version = "0.17", default-features = false }
-terminal_size = { version = "0.4", default-features = false }
+terminal_size = { version = "0.4", default-features = false, optional = true }
 tokio = { version = "1", features = ["sync", "time"], default-features = false }
 tracing = { version = "0.1", features = ["log"], default-features = false }
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.13", default-features = false, optional = true }
 openssl = { version = "0.10", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]

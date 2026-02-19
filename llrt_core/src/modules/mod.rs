@@ -2,11 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 #[cfg(not(feature = "lambda"))]
 pub use llrt_modules::console;
+
+#[cfg(feature = "full")]
 pub use llrt_modules::{
     abort, assert, async_hooks, buffer, child_process, crypto, dns, events, exceptions, fetch, fs,
     https, module, navigator, net, os, path, perf_hooks, process, stream_web, string_decoder,
     timers, tls, tty, url, util, zlib,
 };
+
+#[cfg(not(feature = "full"))]
+pub use llrt_modules::{
+    abort, assert, async_hooks, buffer, crypto, events, exceptions, fs, module, navigator, path,
+    perf_hooks, process, stream_web, string_decoder, timers, tty, url, util, zlib,
+};
+
 pub use llrt_modules::{module_builder, package, CJS_IMPORT_PREFIX, CJS_LOADER_PREFIX};
 
 #[cfg(feature = "lambda")]

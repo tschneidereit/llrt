@@ -667,6 +667,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))] // set_current_dir is not supported in WASI sandbox
     fn test_relative() {
         let _shared = THREAD_LOCK.lock().unwrap();
         let cwd = std::env::current_dir().expect("unable to get current working directory");
@@ -780,6 +781,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))] // uses current_dir which may not work in WASI sandbox
     fn test_resolve_path() {
         let _shared = THREAD_LOCK.lock().unwrap();
         let prefix = if cfg!(windows) {

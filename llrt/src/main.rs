@@ -8,65 +8,81 @@ use std::{
     path::{Path, PathBuf},
     process::{exit, ExitCode},
     string::String,
-    sync::atomic::Ordering,
     time::Instant,
 };
+#[cfg(feature = "full")]
+use std::sync::atomic::Ordering;
 
 mod base;
 mod minimal_tracer;
-#[cfg(not(feature = "lambda"))]
+#[cfg(all(not(feature = "lambda"), not(target_arch = "wasm32")))]
 mod repl;
 
 use constcat::concat;
+#[cfg(feature = "full")]
 use llrt_core::modules::process::EXIT_CODE;
 use minimal_tracer::MinimalTracer;
 use tracing::trace;
 
-#[cfg(not(feature = "lambda"))]
+#[cfg(all(not(feature = "lambda"), not(target_arch = "wasm32")))]
 use crate::base::compiler::compile_file;
 use crate::base::{
     bytecode::BYTECODE_EXT,
-    environment::ENV_LLRT_REGISTER_HOOKS,
     libs::{
-        logging::print_error_and_exit,
         utils::{
-            fs::DirectoryWalker,
             io::{is_supported_ext, SUPPORTED_EXTENSIONS},
             sysinfo::{ARCH, PLATFORM},
         },
     },
     modules::path::name_extname,
-    runtime_client,
     vm::Vm,
     VERSION,
 };
+#[cfg(feature = "full")]
+use crate::base::{
+    environment::ENV_LLRT_REGISTER_HOOKS,
+    libs::logging::print_error_and_exit,
+    runtime_client,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::base::libs::utils::fs::DirectoryWalker;
 
 // rquickjs components
 use crate::base::{async_with, CatchResultExt};
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
 #[global_allocator]
 static ALLOC: snmalloc_rs::SnMalloc = snmalloc_rs::SnMalloc;
 
-#[tokio::main]
+#[cfg_attr(not(target_arch = "wasm32"), tokio::main)]
+#[cfg_attr(target_arch = "wasm32", tokio::main(flavor = "current_thread"))]
 async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let now = Instant::now();
 
-    MinimalTracer::register()?;
+    MinimalTracer::register().map_err(|e| format!("{e}"))?;
     trace!("Started runtime");
 
     let vm = Vm::new().await?;
     trace!("Initialized VM in {}ms", now.elapsed().as_millis());
 
     if env::var("AWS_LAMBDA_RUNTIME_API").is_ok() && env::var("_HANDLER").is_ok() {
-        start_runtime(&vm).await
+        #[cfg(feature = "full")]
+        start_runtime(&vm).await;
+        #[cfg(not(feature = "full"))]
+        {
+            eprintln!("Lambda runtime not supported in this build.");
+            exit(1);
+        }
     } else {
         start_cli(&vm).await;
     }
 
     vm.idle().await?;
 
-    Ok(ExitCode::from(EXIT_CODE.load(Ordering::Relaxed)))
+    #[cfg(feature = "full")]
+    return Ok(ExitCode::from(EXIT_CODE.load(Ordering::Relaxed)));
+    #[cfg(not(feature = "full"))]
+    return Ok(ExitCode::SUCCESS);
 }
 
 pub const VERSION_STRING: &str = concat!("LLRT v", VERSION, " (", PLATFORM, ", ", ARCH, ")");
@@ -113,6 +129,7 @@ Options:
     );
 }
 
+#[cfg(feature = "full")]
 async fn start_runtime(vm: &Vm) {
     if let Ok(filename) = env::var(ENV_LLRT_REGISTER_HOOKS) {
         vm.run_file(filename, true, true).await;
@@ -127,7 +144,7 @@ async fn start_runtime(vm: &Vm) {
 }
 
 async fn start_cli(vm: &Vm) {
-    #[cfg(not(feature = "lambda"))]
+    #[cfg(all(not(feature = "lambda"), not(target_arch = "wasm32")))]
     {
         use crate::base::bytecode::BYTECODE_SELF_CONTAINED_EXECUTABLE_MARKER;
         use std::io::{Read, Seek, SeekFrom};
@@ -179,13 +196,13 @@ async fn start_cli(vm: &Vm) {
     let args: Vec<String> = env::args().collect();
 
     if args.len() <= 1 {
-        #[cfg(not(feature = "lambda"))]
+        #[cfg(all(not(feature = "lambda"), not(target_arch = "wasm32")))]
         {
             repl::run_repl(&vm.ctx).await;
         }
-        #[cfg(feature = "lambda")]
+        #[cfg(any(feature = "lambda", target_arch = "wasm32"))]
         {
-            eprintln!("REPL not supported in \"lambda\" version.");
+            eprintln!("REPL not supported in this build.");
             exit(1);
         }
         #[allow(unreachable_code)]
@@ -223,14 +240,22 @@ async fn start_cli(vm: &Vm) {
                 continue;
             },
             "test" => {
-                if let Err(error) = run_tests(vm, &args[i + 1..]).await {
-                    eprintln!("{error}");
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if let Err(error) = run_tests(vm, &args[i + 1..]).await {
+                        eprintln!("{error}");
+                        exit(1);
+                    }
+                    return;
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    eprintln!("Test runner not supported in this build.");
                     exit(1);
                 }
-                return;
             },
             "compile" => {
-                #[cfg(not(feature = "lambda"))]
+                #[cfg(all(not(feature = "lambda"), not(target_arch = "wasm32")))]
                 {
                     if let Some(filename) = args.get(i + 1) {
                         // Parse args for output_filename and --executable
@@ -267,9 +292,9 @@ async fn start_cli(vm: &Vm) {
                         exit(1);
                     }
                 }
-                #[cfg(feature = "lambda")]
+                #[cfg(any(feature = "lambda", target_arch = "wasm32"))]
                 {
-                    eprintln!("Not supported in \"lambda\" version.");
+                    eprintln!("Compile not supported in this build.");
                     exit(1);
                 }
             },
@@ -307,6 +332,7 @@ async fn start_cli(vm: &Vm) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn run_tests(vm: &Vm, args: &[std::string::String]) -> Result<(), String> {
     let mut filters: Vec<&str> = Vec::with_capacity(args.len());
 

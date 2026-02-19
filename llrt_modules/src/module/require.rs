@@ -6,10 +6,13 @@ use llrt_hooking::{invoke_async_hook, register_finalization_registry, HookType};
 use llrt_json::parse::json_parse;
 use llrt_utils::{ctx::CtxExt, io::BYTECODE_FILE_EXT, provider::ProviderType};
 use rquickjs::{atom::PredefinedAtom, qjs, Ctx, Filter, Function, Module, Object, Result, Value};
+#[cfg(feature = "timers")]
 use tokio::time::Instant;
 use tracing::trace;
 
-use crate::modules::{path::resolve_path, timers::poll_timers};
+use crate::modules::path::resolve_path;
+#[cfg(feature = "timers")]
+use crate::modules::timers::poll_timers;
 use crate::package::resolver::require_resolve;
 use crate::CJS_IMPORT_PREFIX;
 
@@ -99,9 +102,14 @@ pub fn require(ctx: Ctx<'_>, specifier: String) -> Result<Value<'_>> {
 
     let rt = unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) };
 
+    #[cfg(feature = "timers")]
     let mut deadline = Instant::now();
 
+    #[cfg(feature = "timers")]
     let mut executing_timers = Vec::new();
+
+    // Suppress unused variable warning when timers feature is disabled
+    let _ = rt;
 
     // SAFETY: Since it checks in advance whether it is an Object type, we can always get a pointer to the object.
     let uid = unsafe { qjs::JS_VALUE_GET_PTR(obj.as_object().unwrap().as_raw()) } as usize;
@@ -113,6 +121,7 @@ pub fn require(ctx: Ctx<'_>, specifier: String) -> Result<Value<'_>> {
             break x?;
         }
 
+        #[cfg(feature = "timers")]
         if deadline < Instant::now() {
             poll_timers(rt, &mut executing_timers, None, Some(&mut deadline))?;
         }

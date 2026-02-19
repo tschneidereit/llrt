@@ -211,7 +211,8 @@ fn generate_bytecode_cache(out_dir: &str) -> StdResult<(), Box<dyn Error>> {
         .to_string();
 
     if cfg!(feature = "uncompressed") {
-        generate_compression_dictionary(&compression_dictionary_path, &lrt_filenames)?;
+        // Write an empty dictionary file (no decompression needed)
+        fs::write(&compression_dictionary_path, b"")?;
     } else {
         total_bytes = compress_bytecode(compression_dictionary_path, lrt_filenames)?;
 

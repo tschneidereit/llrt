@@ -14,8 +14,10 @@ path = "src/lib.rs"
 [dependencies]
 llrt_utils = { version = "0.8.0-beta", path = "../../libs/llrt_utils", default-features = false }
 rquickjs = { version = "0.11", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 llrt_test = { path = "../../libs/llrt_test" }
-tokio = { version = "1", features = ["test-util"], default-features = false }
+tokio = { version = "1", features = ["macros", "rt"], default-features = false }

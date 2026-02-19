@@ -13,8 +13,16 @@ lambda = ["base"]
 
 # TLS crypto backend features
 tls-ring = ["llrt_http?/tls-ring", "llrt_tls?/tls-ring", "llrt_fetch?/tls-ring"]
-tls-aws-lc = ["llrt_http?/tls-aws-lc", "llrt_tls?/tls-aws-lc", "llrt_fetch?/tls-aws-lc"]
-tls-graviola = ["llrt_http?/tls-graviola", "llrt_tls?/tls-graviola", "llrt_fetch?/tls-graviola"]
+tls-aws-lc = [
+  "llrt_http?/tls-aws-lc",
+  "llrt_tls?/tls-aws-lc",
+  "llrt_fetch?/tls-aws-lc",
+]
+tls-graviola = [
+  "llrt_http?/tls-graviola",
+  "llrt_tls?/tls-graviola",
+  "llrt_fetch?/tls-graviola",
+]
 tls-openssl = ["llrt_http?/tls-openssl", "llrt_tls?/tls-openssl"]
 
 # Crypto provider features
@@ -57,6 +65,33 @@ base = [
   "url",
   "util",
   "zlib",
+  "llrt_zlib?/compression-c",
+]
+
+# Subset of modules that compile on wasm32-wasip2 (no networking or native C deps)
+base-wasm = [
+  "abort",
+  "assert",
+  "async-hooks",
+  "buffer",
+  "console",
+  "crypto",
+  "events",
+  "exceptions",
+  "fs",
+  "navigator",
+  "path",
+  "perf-hooks",
+  "process",
+  "stream-web",
+  "string-decoder",
+  "timers",
+  "intl",
+  "tty",
+  "url",
+  "util",
+  "zlib",
+  "llrt_zlib?/compression-wasm",
 ]
 
 # Modules
@@ -71,7 +106,13 @@ dgram = ["llrt_dgram"]
 dns = ["llrt_dns"]
 events = ["llrt_events"]
 exceptions = ["llrt_exceptions"]
-fetch = ["llrt_fetch", "llrt_fetch?/http1", "llrt_fetch?/http2", "llrt_fetch?/compression-c", "llrt_fetch?/webpki-roots"]
+fetch = [
+  "llrt_fetch",
+  "llrt_fetch?/http1",
+  "llrt_fetch?/http2",
+  "llrt_fetch?/compression-c",
+  "llrt_fetch?/webpki-roots",
+]
 fs = ["llrt_fs"]
 https = [
   "llrt_http",
@@ -95,11 +136,13 @@ url = ["llrt_url"]
 util = ["llrt_util"]
 zlib = ["llrt_zlib"]
 
-[dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 home = { version = "0.5", default-features = false }
+
+[dependencies]
 llrt_hooking = { path = "../libs/llrt_hooking" }
 llrt_json = { path = "../libs/llrt_json" }
-llrt_utils = { version = "0.8.0-beta", path = "../libs/llrt_utils" }
+llrt_utils = { version = "0.8.0-beta", path = "../libs/llrt_utils", default-features = false }
 once_cell = { version = "1", features = ["std"], default-features = false }
 rquickjs = { version = "0.11", features = ["loader"], default-features = false }
 simd-json = { version = "0.17", default-features = false }
@@ -136,7 +179,7 @@ llrt_tty = { version = "0.8.0-beta", path = "../modules/llrt_tty", optional = tr
 llrt_url = { version = "0.8.0-beta", path = "../modules/llrt_url", optional = true }
 openssl = { version = "0.10", optional = true }
 llrt_util = { version = "0.8.0-beta", path = "../modules/llrt_util", optional = true }
-llrt_zlib = { version = "0.8.0-beta", path = "../modules/llrt_zlib", optional = true }
+llrt_zlib = { version = "0.8.0-beta", path = "../modules/llrt_zlib", default-features = false, optional = true }
 
 [dev-dependencies]
 llrt_test = { path = "../libs/llrt_test" }

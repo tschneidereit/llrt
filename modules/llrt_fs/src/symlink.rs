@@ -33,6 +33,16 @@ fn symlink_blocking(target: &str, path: &str, type_value: Option<String>) -> io:
             _ => std::os::windows::fs::symlink_file(target, path),
         }
     }
+    #[cfg(not(any(unix, windows)))]
+    {
+        _ = type_value;
+        _ = target;
+        _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "symlink is not supported on this platform",
+        ))
+    }
 }
 
 pub async fn symlink<'js>(

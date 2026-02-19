@@ -13,6 +13,7 @@ use rquickjs::{
     AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, FromJs, Function, Module, Result,
 };
 
+#[cfg(feature = "fs")]
 pub async fn given_file(content: &str) -> PathBuf {
     let tmp_dir = std::env::temp_dir();
     let path = tmp_dir.join(uuid::Uuid::new_v4().to_string());

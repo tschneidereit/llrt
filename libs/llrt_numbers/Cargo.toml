@@ -18,7 +18,7 @@ ryu = { version = "1", default-features = false }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }
-llrt_test = { version = "0.8.0-beta", path = "../llrt_test" }
+llrt_test = { version = "0.8.0-beta", path = "../llrt_test", default-features = false }
 rand = { version = "0.10.0", features = ["alloc"], default-features = false }
 
 [[bench]]

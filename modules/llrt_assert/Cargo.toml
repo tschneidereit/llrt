@@ -15,4 +15,4 @@ llrt_utils = { version = "0.8.0-beta", path = "../../libs/llrt_utils", default-f
 rquickjs = { version = "0.11", default-features = false }
 
 [dev-dependencies]
-llrt_test = { path = "../../libs/llrt_test" }
+llrt_test = { path = "../../libs/llrt_test", default-features = false }

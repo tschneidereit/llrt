@@ -7,8 +7,14 @@ use rquickjs::{
     Ctx, Result,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 fn isatty(fd: i32) -> bool {
     unsafe { libc::isatty(fd) != 0 }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn isatty(_fd: i32) -> bool {
+    false
 }
 
 pub struct TtyModule;

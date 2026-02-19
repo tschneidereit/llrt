@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{io, result::Result as StdResult};
 
+#[cfg(feature = "zstd")]
 use once_cell::sync::Lazy;
 use rquickjs::{loader::Loader, Ctx, Error, Module, Object, Result};
 use tracing::trace;
+#[cfg(feature = "zstd")]
 use zstd::{bulk::Decompressor, dict::DecoderDictionary};
 
 use crate::bytecode::{
@@ -12,8 +14,11 @@ use crate::bytecode::{
     SIGNATURE_LENGTH,
 };
 
-use super::{BYTECODE_CACHE, CJS_IMPORT_PREFIX, CJS_LOADER_PREFIX, COMPRESSION_DICT};
+#[cfg(feature = "zstd")]
+use super::COMPRESSION_DICT;
+use super::{BYTECODE_CACHE, CJS_IMPORT_PREFIX, CJS_LOADER_PREFIX};
 
+#[cfg(feature = "zstd")]
 static DECOMPRESSOR_DICT: Lazy<DecoderDictionary> =
     Lazy::new(|| DecoderDictionary::copy(COMPRESSION_DICT));
 
@@ -42,11 +47,21 @@ impl EmbeddedLoader {
         let (_, compressed, input) = Self::get_bytecode_signature(input)?;
 
         if compressed {
-            let (size, input) = Self::uncompressed_size(input)?;
-            let mut buf = Vec::with_capacity(size);
-            let mut decompressor = Decompressor::with_prepared_dictionary(&DECOMPRESSOR_DICT)?;
-            decompressor.decompress_to_buffer(input, &mut buf)?;
-            return Ok(buf);
+            #[cfg(feature = "zstd")]
+            {
+                let (size, input) = Self::uncompressed_size(input)?;
+                let mut buf = Vec::with_capacity(size);
+                let mut decompressor =
+                    Decompressor::with_prepared_dictionary(&DECOMPRESSOR_DICT)?;
+                decompressor.decompress_to_buffer(input, &mut buf)?;
+                return Ok(buf);
+            }
+            #[cfg(not(feature = "zstd"))]
+            {
+                return Err(Error::new_loading(
+                    "compressed bytecode requires zstd support (not available in this build)",
+                ));
+            }
         }
 
         Ok(input.to_vec())

@@ -58,3 +58,7 @@ panic = "abort"
 
 [profile.test]
 opt-level = 3
+
+# Patch mio for wasm32-wasip2 support (tokio dependency)
+[patch.crates-io]
+mio = { git = "https://github.com/dicej/mio.git", branch = "wasip2-using-wasi-libc" }

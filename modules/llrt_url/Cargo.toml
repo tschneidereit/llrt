@@ -17,5 +17,9 @@ rquickjs = { version = "0.11", default-features = false }
 url = { version = "2", features = ["std"], default-features = false }
 
 [dev-dependencies]
-llrt_test = { path = "../../libs/llrt_test" }
-tokio = { version = "1", features = ["test-util"], default-features = false }
+llrt_test = { path = "../../libs/llrt_test", default-features = false }
+tokio = { version = "1", features = [
+    "test-util",
+    "macros",
+    "rt",
+], default-features = false }

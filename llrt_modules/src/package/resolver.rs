@@ -51,6 +51,7 @@ static NODE_MODULES_PATHS_CACHE: Lazy<Mutex<NodeModulePaths>> =
 static HOME_NODE_MODULES: Lazy<Vec<Box<str>>> = Lazy::new(|| {
     // Add global folders
     let mut paths = Vec::with_capacity(2);
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(home) = home::home_dir() {
         let home_node_modules = home.join(".node_modules");
         let home_node_libraries = home.join(".node_libraries");
@@ -82,6 +83,10 @@ static FILESYSTEM_ROOT: Lazy<Box<str>> = Lazy::new(|| {
         }
 
         "C:".to_string().into_boxed_str()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        "/".into()
     }
 });
 

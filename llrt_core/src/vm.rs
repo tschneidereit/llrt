@@ -25,7 +25,9 @@ use crate::modules::{
     module_builder::ModuleBuilder,
     package::{loader::PackageLoader, resolver::PackageResolver},
 };
-use crate::{environment, http, security};
+use crate::environment;
+#[cfg(feature = "full")]
+use crate::{http, security};
 
 pub struct Vm {
     pub runtime: AsyncRuntime,
@@ -80,8 +82,11 @@ impl Vm {
         vm_options: VmOptions,
     ) -> StdResult<Self, Box<dyn std::error::Error + Send + Sync>> {
         time::init();
-        http::init()?;
-        security::init()?;
+        #[cfg(feature = "full")]
+        {
+            http::init()?;
+            security::init()?;
+        }
 
         let mut file_resolver = FileResolver::default();
         let mut paths: Vec<&str> = Vec::with_capacity(10);

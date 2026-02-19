@@ -14,6 +14,7 @@ use crate::libs::utils::{
 
 fn dimensions(ctx: Ctx<'_>) -> Result<Array<'_>> {
     let array = Array::new(ctx.clone())?;
+    #[cfg(feature = "full")]
     match terminal_size::terminal_size() {
         Some((width, height)) => {
             array.set(0, width.0)?;
@@ -23,6 +24,11 @@ fn dimensions(ctx: Ctx<'_>) -> Result<Array<'_>> {
             array.set(0, 0)?;
             array.set(1, 0)?;
         },
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        array.set(0, 0)?;
+        array.set(1, 0)?;
     }
     Ok(array)
 }

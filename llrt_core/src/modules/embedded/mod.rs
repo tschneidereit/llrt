@@ -11,6 +11,7 @@ use self::resolver::embedded_resolve;
 pub mod loader;
 pub mod resolver;
 
+#[cfg(feature = "zstd")]
 pub static COMPRESSION_DICT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compression.dict"));
 
 include!(concat!(env!("OUT_DIR"), "/bytecode_cache.rs"));

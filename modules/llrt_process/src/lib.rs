@@ -78,7 +78,16 @@ fn exit(ctx: Ctx<'_>, code: Value<'_>) -> Result<()> {
         Some(code) => code,
         None => EXIT_CODE.load(Ordering::Relaxed),
     };
-    std::process::exit(code.into())
+    #[cfg(not(target_arch = "wasm32"))]
+    std::process::exit(code.into());
+    #[cfg(target_arch = "wasm32")]
+    {
+        _ = code;
+        Err(rquickjs::Exception::throw_message(
+            &ctx,
+            "process.exit is not supported on this platform",
+        ))
+    }
 }
 
 fn env_proxy_setter<'js>(
@@ -163,7 +172,10 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
     process.set("env", env_proxy)?;
     process.set("cwd", Func::from(cwd))?;
     process.set("argv0", args.clone().first().cloned().unwrap_or_default())?;
+    #[cfg(not(target_arch = "wasm32"))]
     process.set("id", std::process::id())?;
+    #[cfg(target_arch = "wasm32")]
+    process.set("id", 0u32)?;
     process.set("argv", args)?;
     process.set("platform", PLATFORM)?;
     process.set("arch", ARCH)?;

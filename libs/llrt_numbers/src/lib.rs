@@ -291,6 +291,7 @@ mod test {
     use crate::{float_to_string, i64_to_base_n};
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))] // rand::rng() not available on wasm
     fn test_base_conversions() {
         let mut rng = rand::rng();
 

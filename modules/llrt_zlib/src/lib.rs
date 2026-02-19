@@ -9,6 +9,7 @@ use rquickjs::{
 
 mod brotli;
 mod zlib;
+#[cfg(feature = "zstd")]
 mod zstd;
 
 use self::brotli::{br_comp, br_comp_sync, br_decomp, br_decomp_sync};
@@ -16,6 +17,7 @@ use self::zlib::{
     deflate, deflate_raw, deflate_raw_sync, deflate_sync, gunzip, gunzip_sync, gzip, gzip_sync,
     inflate, inflate_raw, inflate_raw_sync, inflate_sync,
 };
+#[cfg(feature = "zstd")]
 use self::zstd::{zstd_comp, zstd_comp_sync, zstd_decomp, zstd_decomp_sync};
 
 #[macro_export]
@@ -93,11 +95,13 @@ impl ModuleDef for ZlibModule {
         declare.declare("brotliDecompress")?;
         declare.declare("brotliDecompressSync")?;
 
-        declare.declare("zstdCompress")?;
-        declare.declare("zstdCompressSync")?;
-
-        declare.declare("zstdDecompress")?;
-        declare.declare("zstdDecompressSync")?;
+        #[cfg(feature = "zstd")]
+        {
+            declare.declare("zstdCompress")?;
+            declare.declare("zstdCompressSync")?;
+            declare.declare("zstdDecompress")?;
+            declare.declare("zstdDecompressSync")?;
+        }
 
         declare.declare("default")?;
         Ok(())
@@ -129,11 +133,13 @@ impl ModuleDef for ZlibModule {
             default.set("brotliDecompress", Func::from(br_decomp))?;
             default.set("brotliDecompressSync", Func::from(br_decomp_sync))?;
 
-            default.set("zstdCompress", Func::from(zstd_comp))?;
-            default.set("zstdCompressSync", Func::from(zstd_comp_sync))?;
-
-            default.set("zstdDecompress", Func::from(zstd_decomp))?;
-            default.set("zstdDecompressSync", Func::from(zstd_decomp_sync))?;
+            #[cfg(feature = "zstd")]
+            {
+                default.set("zstdCompress", Func::from(zstd_comp))?;
+                default.set("zstdCompressSync", Func::from(zstd_comp_sync))?;
+                default.set("zstdDecompress", Func::from(zstd_decomp))?;
+                default.set("zstdDecompressSync", Func::from(zstd_decomp_sync))?;
+            }
 
             Ok(())
         })
