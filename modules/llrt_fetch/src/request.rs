@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::sync::RwLock;
 
+#[cfg(not(feature = "wasm-http"))]
 use llrt_abort::AbortSignal;
+#[cfg(not(feature = "wasm-http"))]
 use llrt_http::Agent;
 use llrt_json::parse::json_parse;
 use llrt_url::{url_class::URL, url_search_params::URLSearchParams};
@@ -66,9 +68,11 @@ pub struct Request<'js> {
     method: String,
     headers: Option<Class<'js, Headers>>,
     body: RwLock<BodyVariant<'js>>,
+    #[cfg(not(feature = "wasm-http"))]
     signal: Option<Class<'js, AbortSignal<'js>>>,
     mode: RequestMode,
     keepalive: bool,
+    #[cfg(not(feature = "wasm-http"))]
     agent: Option<Class<'js, Agent>>,
 }
 
@@ -82,6 +86,10 @@ impl<'js> Trace<'js> for Request<'js> {
         if let BodyVariant::Provided(Some(body)) = body {
             body.trace(tracer);
         }
+        #[cfg(not(feature = "wasm-http"))]
+        if let Some(signal) = &self.signal {
+            signal.trace(tracer);
+        }
     }
 }
 
@@ -94,9 +102,11 @@ impl<'js> Request<'js> {
             method: "GET".into(),
             headers: None,
             body: RwLock::new(BodyVariant::Empty),
+            #[cfg(not(feature = "wasm-http"))]
             signal: None,
             mode: RequestMode::Cors,
             keepalive: false,
+            #[cfg(not(feature = "wasm-http"))]
             agent: None,
         };
 
@@ -159,8 +169,14 @@ impl<'js> Request<'js> {
     }
 
     #[qjs(get)]
-    fn signal(&self) -> Option<Class<'js, AbortSignal<'js>>> {
-        self.signal.clone()
+    fn signal(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        #[cfg(not(feature = "wasm-http"))]
+        {
+            if let Some(signal) = &self.signal {
+                return Ok(signal.clone().into_value());
+            }
+        }
+        rquickjs::Null.into_js(&ctx)
     }
 
     #[qjs(get)]
@@ -184,8 +200,14 @@ impl<'js> Request<'js> {
     }
 
     #[qjs(get)]
-    fn agent(&self) -> Option<Class<'js, Agent>> {
-        self.agent.clone()
+    fn agent(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        #[cfg(not(feature = "wasm-http"))]
+        {
+            if let Some(agent) = &self.agent {
+                return Ok(agent.clone().into_value());
+            }
+        }
+        rquickjs::Null.into_js(&ctx)
     }
 
     pub async fn text(&mut self, ctx: Ctx<'js>) -> Result<String> {
@@ -260,9 +282,11 @@ impl<'js> Request<'js> {
             method: self.url.clone(),
             headers,
             body: RwLock::new(body),
+            #[cfg(not(feature = "wasm-http"))]
             signal: self.signal.clone(),
             mode: self.mode.clone(),
             keepalive: self.keepalive,
+            #[cfg(not(feature = "wasm-http"))]
             agent: self.agent.clone(),
         })
     }
@@ -336,13 +360,16 @@ fn assign_request<'js>(request: &mut Request<'js>, ctx: Ctx<'js>, obj: &Object<'
 
     if let Some(signal) = obj.get_optional::<_, Value>("signal")? {
         if !signal.is_undefined() && !signal.is_null() {
-            let signal = AbortSignal::from_js(&ctx, signal).map_err(|_| {
-                Exception::throw_type(
-                    &ctx,
-                    "Failed to construct 'Request': 'signal' property is not an AbortSignal",
-                )
-            })?;
-            request.signal = Some(Class::instance(ctx.clone(), signal)?);
+            #[cfg(not(feature = "wasm-http"))]
+            {
+                let signal = AbortSignal::from_js(&ctx, signal).map_err(|_| {
+                    Exception::throw_type(
+                        &ctx,
+                        "Failed to construct 'Request': 'signal' property is not an AbortSignal",
+                    )
+                })?;
+                request.signal = Some(Class::instance(ctx.clone(), signal)?);
+            }
         }
     }
 
@@ -410,6 +437,7 @@ fn assign_request<'js>(request: &mut Request<'js>, ctx: Ctx<'js>, obj: &Object<'
     };
     request.headers = Some(headers);
 
+    #[cfg(not(feature = "wasm-http"))]
     if let Some(agent_opt) = obj.get_optional("agent")? {
         request.agent = Some(agent_opt);
     }

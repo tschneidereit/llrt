@@ -68,6 +68,62 @@ That's it 🎉
 > Even though LLRT supports [ES2023](https://262.ecma-international.org/14.0/) it's **NOT** a drop in replacement for Node.js. Consult [Compatibility matrix](#compatibility-matrix) and [API](API.md) for more details.
 > All dependencies should be bundled for a `browser` platform and mark included `@aws-sdk` packages as external.
 
+## WASI port (wasm32-wasip2)
+
+LLRT also has an experimental WASI component build for `wasm32-wasip2`.
+
+- Entry point crate: `llrt_wasm` (WASI component / `cdylib`)
+- HTTP support: enabled via `wasip3` (`fetch` works in WASI mode)
+- Runtime: intended for `wasmtime` with component-model async + WASI HTTP enabled
+
+### Build (WASI)
+
+```bash
+# Nightly is currently required for this target in this repository.
+rustup toolchain install nightly
+rustup target add wasm32-wasip2 --toolchain nightly
+
+cargo +nightly build -p llrt_wasm --target wasm32-wasip2 --no-default-features --features=wasm
+```
+
+Output artifact:
+
+```bash
+target/wasm32-wasip2/debug/llrt_wasm.wasm
+```
+
+### Run (WASI)
+
+```bash
+wasmtime run \
+  -W component-model-async=y \
+  -W component-model-async-builtins=y \
+  -W component-model-async-stackful=y \
+  -S p3=y -S http=y -S inherit-network=y \
+  --dir . \
+  target/wasm32-wasip2/debug/llrt_wasm.wasm \
+  -e "console.log('hello from wasi')"
+```
+
+HTTP example:
+
+```bash
+wasmtime run \
+  -W component-model-async=y \
+  -W component-model-async-builtins=y \
+  -W component-model-async-stackful=y \
+  -S p3=y -S http=y -S inherit-network=y \
+  --dir . \
+  target/wasm32-wasip2/debug/llrt_wasm.wasm \
+  -e "fetch('https://httpbin.org/get').then(r => r.json()).then(console.log)"
+```
+
+### Current WASI limitations
+
+- Experimental target; behavior may change
+- `compile` CLI command is not supported in the WASI build
+- The built-in `llrt test` flow depends on modules/features not currently included in WASI mode
+
 ## Testing & ensuring compatibility
 
 The best way to ensure your code is compatible with LLRT is to write tests and execute them using the built-in test runner. The test runner currently supports Jest/Chai assertions. There are three main types of tests you can create:
@@ -104,85 +160,85 @@ The test runner also has support for filters. Using filters is as simple as addi
 > [!NOTE]
 > LLRT only support a fraction of the Node.js APIs. It is **NOT** a drop in replacement for Node.js, nor will it ever be. Below is a high level overview of partially supported APIs and modules. For more details consult the [API](API.md) documentation
 
-| [Node.js API](https://nodejs.org/api/index.html) | Node.js | LLRT   |
-| ------------------------------------------------ | ------- | ------ |
-| node:assert                                      | ✔︎     | ✔︎️⚠️ |
-| node:async_hooks                                 | ✔︎     | ✔︎️⚠️ |
-| node:buffer                                      | ✔︎     | ✔︎️⚠️ |
-| node:child_process                               | ✔︎     | ✔︎⚠️  |
-| node:cluster                                     | ✔︎     | ✘      |
-| node:console                                     | ✔︎     | ✔︎⚠️  |
-| node:crypto                                      | ✔︎     | ✔︎⚠️  |
-| node:dgram                                       | ✔︎     | ✘      |
-| node:diagnostics_channel                         | ✔︎     | ✘      |
-| node:dns                                         | ✔︎     | ✔︎⚠️  |
-| node:events                                      | ✔︎     | ✔︎⚠️  |
-| node:fs                                          | ✔︎     | ✔︎⚠️  |
-| node:fs/promises                                 | ✔︎     | ✔︎⚠️  |
-| node:http                                        | ✔︎     | ✘⏱    |
-| node:http2                                       | ✔︎     | ✘      |
-| node:https                                       | ✔︎     | ✘⏱    |
-| node:inspector                                   | ✔︎     | ✘      |
-| node:inspector/promises                          | ✔︎     | ✘      |
-| node:module                                      | ✔︎     | ✔︎⚠️  |
-| node:net                                         | ✔︎     | ✔︎⚠️  |
-| node:os                                          | ✔︎     | ✔︎⚠️  |
-| node:path                                        | ✔︎     | ✔︎⚠️  |
-| node:perf_hooks                                  | ✔︎     | ✔︎⚠️  |
-| node:process                                     | ✔︎     | ✔︎⚠️  |
-| node:querystring                                 | ✔︎     | ✘      |
-| node:readline                                    | ✔︎     | ✘      |
-| node:readline/promises                           | ✔︎     | ✘      |
-| node:repl                                        | ✔︎     | ✘      |
-| node:sqlite                                      | ✔︎     | ✘      |
-| node:stream                                      | ✔︎     | ✔︎\*  |
-| node:stream/promises                             | ✔︎     | ✔︎\*  |
-| node:stream/web                                  | ✔︎     | ✔︎⚠️  |
-| node:string_decoder                              | ✔︎     | ✔︎    |
-| node:test                                        | ✔︎     | ✘      |
-| node:timers                                      | ✔︎     | ✔︎⚠️  |
-| node:tls                                         | ✔︎     | ✘⏱    |
-| node:tty                                         | ✔︎     | ✔︎⚠️  |
-| node:url                                         | ✔︎     | ✔︎⚠️  |
-| node:util                                        | ✔︎     | ✔︎⚠️  |
-| node:v8                                          | ✔︎     | ✘\*\*  |
-| node:vm                                          | ✔︎     | ✘      |
-| node:wasi                                        | ✔︎     | ✘      |
-| node:worker_threads                              | ✔︎     | ✘      |
-| node:zlib                                        | ✔︎     | ✔︎⚠️  |
+| [Node.js API](https://nodejs.org/api/index.html) | Node.js | LLRT   | LLRT (WASI) |
+| ------------------------------------------------ | ------- | ------ | ----------- |
+| node:assert                                      | ✔︎     | ✔︎️⚠️ | ✔︎⚠️        |
+| node:async_hooks                                 | ✔︎     | ✔︎️⚠️ | ✔︎⚠️        |
+| node:buffer                                      | ✔︎     | ✔︎️⚠️ | ✔︎⚠️        |
+| node:child_process                               | ✔︎     | ✔︎⚠️  | ✘           |
+| node:cluster                                     | ✔︎     | ✘      | ✘           |
+| node:console                                     | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:crypto                                      | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:dgram                                       | ✔︎     | ✘      | ✘           |
+| node:diagnostics_channel                         | ✔︎     | ✘      | ✘           |
+| node:dns                                         | ✔︎     | ✔︎⚠️  | ✘           |
+| node:events                                      | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:fs                                          | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:fs/promises                                 | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:http                                        | ✔︎     | ✘⏱    | ✘           |
+| node:http2                                       | ✔︎     | ✘      | ✘           |
+| node:https                                       | ✔︎     | ✘⏱    | ✘           |
+| node:inspector                                   | ✔︎     | ✘      | ✘           |
+| node:inspector/promises                          | ✔︎     | ✘      | ✘           |
+| node:module                                      | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:net                                         | ✔︎     | ✔︎⚠️  | ✘           |
+| node:os                                          | ✔︎     | ✔︎⚠️  | ✘           |
+| node:path                                        | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:perf_hooks                                  | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:process                                     | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:querystring                                 | ✔︎     | ✘      | ✘           |
+| node:readline                                    | ✔︎     | ✘      | ✘           |
+| node:readline/promises                           | ✔︎     | ✘      | ✘           |
+| node:repl                                        | ✔︎     | ✘      | ✘           |
+| node:sqlite                                      | ✔︎     | ✘      | ✘           |
+| node:stream                                      | ✔︎     | ✔︎\*  | ✘           |
+| node:stream/promises                             | ✔︎     | ✔︎\*  | ✘           |
+| node:stream/web                                  | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:string_decoder                              | ✔︎     | ✔︎    | ✔︎          |
+| node:test                                        | ✔︎     | ✘      | ✘           |
+| node:timers                                      | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:tls                                         | ✔︎     | ✘⏱    | ✘           |
+| node:tty                                         | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:url                                         | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:util                                        | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
+| node:v8                                          | ✔︎     | ✘\*\*  | ✘           |
+| node:vm                                          | ✔︎     | ✘      | ✘           |
+| node:wasi                                        | ✔︎     | ✘      | ✘           |
+| node:worker_threads                              | ✔︎     | ✘      | ✘           |
+| node:zlib                                        | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
 
-| [LLRT API](https://github.com/awslabs/llrt/blob/main/API.md) | Node.js | LLRT |
-| ------------------------------------------------------------ | ------- | ---- |
-| llrt:hex                                                     | ✘       | ✔︎  |
-| llrt:qjs                                                     | ✘       | ✔︎  |
-| llrt:util                                                    | ✘       | ✔︎  |
-| llrt:xml                                                     | ✘       | ✔︎  |
+| [LLRT API](https://github.com/awslabs/llrt/blob/main/API.md) | Node.js | LLRT | LLRT (WASI) |
+| ------------------------------------------------------------ | ------- | ---- | ----------- |
+| llrt:hex                                                     | ✘       | ✔︎  | ✔︎          |
+| llrt:qjs                                                     | ✘       | ✔︎  | ✔︎          |
+| llrt:util                                                    | ✘       | ✔︎  | ✔︎          |
+| llrt:xml                                                     | ✘       | ✔︎  | ✔︎          |
 
-| [Web Platform API](https://min-common-api.proposal.wintertc.org/) | LLRT  |
-| ----------------------------------------------------------------- | ----- |
-| COMPRESSION                                                       | ✘⏱   |
-| CONSOLE                                                           | ✔︎⚠️ |
-| DOM                                                               | ✔︎⚠️ |
-| ECMASCRIPT                                                        | ✔︎⚠️ |
-| ENCODING                                                          | ✔︎⚠️ |
-| FETCH                                                             | ✔︎⚠️ |
-| FILEAPI                                                           | ✔︎⚠️ |
-| HR-TIME                                                           | ✔︎   |
-| HTML                                                              | ✔︎⚠️ |
-| STREAMS                                                           | ✔︎⚠️ |
-| URL                                                               | ✔︎   |
-| URLPATTERN                                                        | ✘⏱   |
-| WASM-JS-API-2                                                     | ✘     |
-| WASM-WEB-API-2                                                    | ✘     |
-| WEBCRYPTO                                                         | ✔︎⚠️ |
-| WEBIDL                                                            | ✔︎⚠️ |
-| XHR                                                               | ✔︎⚠️ |
+| [Web Platform API](https://min-common-api.proposal.wintertc.org/) | LLRT  | LLRT (WASI) |
+| ----------------------------------------------------------------- | ----- | ----------- |
+| COMPRESSION                                                       | ✘⏱   | ✘⏱         |
+| CONSOLE                                                           | ✔︎⚠️ | ✔︎⚠️        |
+| DOM                                                               | ✔︎⚠️ | ✔︎⚠️        |
+| ECMASCRIPT                                                        | ✔︎⚠️ | ✔︎⚠️        |
+| ENCODING                                                          | ✔︎⚠️ | ✔︎⚠️        |
+| FETCH                                                             | ✔︎⚠️ | ✔︎⚠️ (via `wasip3` HTTP) |
+| FILEAPI                                                           | ✔︎⚠️ | ✔︎⚠️        |
+| HR-TIME                                                           | ✔︎   | ✔︎          |
+| HTML                                                              | ✔︎⚠️ | ✔︎⚠️        |
+| STREAMS                                                           | ✔︎⚠️ | ✔︎⚠️        |
+| URL                                                               | ✔︎   | ✔︎          |
+| URLPATTERN                                                        | ✘⏱   | ✘⏱         |
+| WASM-JS-API-2                                                     | ✘     | ✘           |
+| WASM-WEB-API-2                                                    | ✘     | ✘           |
+| WEBCRYPTO                                                         | ✔︎⚠️ | ✔︎⚠️        |
+| WEBIDL                                                            | ✔︎⚠️ | ✔︎⚠️        |
+| XHR                                                               | ✔︎⚠️ | ✔︎⚠️        |
 
-| Other features | LLRT |
-| -------------- | ---- |
-| async/await    | ✔︎  |
-| esm            | ✔︎  |
-| cjs            | ✔︎  |
+| Other features | LLRT | LLRT (WASI) |
+| -------------- | ---- | ----------- |
+| async/await    | ✔︎  | ✔︎          |
+| esm            | ✔︎  | ✔︎          |
+| cjs            | ✔︎  | ✔︎          |
 
 _⚠️ = partially supported in LLRT_<br />
 _⏱ = planned partial support_<br />

@@ -12,8 +12,8 @@ pub use llrt_modules::{
 
 #[cfg(not(feature = "full"))]
 pub use llrt_modules::{
-    abort, assert, async_hooks, buffer, crypto, events, exceptions, fs, module, navigator, path,
-    perf_hooks, process, stream_web, string_decoder, timers, tty, url, util, zlib,
+    abort, assert, async_hooks, buffer, crypto, events, exceptions, fetch, fs, module, navigator,
+    path, perf_hooks, process, stream_web, string_decoder, timers, tty, url, util, zlib,
 };
 
 pub use llrt_modules::{module_builder, package, CJS_IMPORT_PREFIX, CJS_LOADER_PREFIX};

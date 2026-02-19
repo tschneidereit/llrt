@@ -1,17 +1,29 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use std::{collections::HashSet, convert::Infallible, sync::Arc, time::Instant};
+use std::{collections::HashSet, time::Instant};
 
+#[cfg(not(feature = "wasm-http"))]
+use std::{convert::Infallible, sync::Arc};
+
+#[cfg(not(feature = "wasm-http"))]
 use bytes::Bytes;
+#[cfg(not(feature = "wasm-http"))]
 use http_body_util::{combinators::BoxBody, Full};
+#[cfg(not(feature = "wasm-http"))]
 use hyper::{header::HeaderName, Method, Request, Uri};
+#[cfg(not(feature = "wasm-http"))]
 use llrt_abort::AbortSignal;
 use llrt_encoding::bytes_from_b64;
+#[cfg(not(feature = "wasm-http"))]
 use llrt_http::Agent;
+#[cfg(not(feature = "wasm-http"))]
 use llrt_http::HyperClient;
+#[cfg(not(feature = "wasm-http"))]
+use llrt_utils::bytes::bytes_to_typed_array;
+#[cfg(not(feature = "wasm-http"))]
+use llrt_utils::mc_oneshot;
 use llrt_utils::{
-    bytes::{bytes_to_typed_array, ObjectBytes},
-    mc_oneshot,
+    bytes::ObjectBytes,
     result::ResultExt,
     VERSION,
 };
@@ -22,14 +34,16 @@ use rquickjs::{
     prelude::{Async, Func},
     Class, Coerced, Ctx, Exception, FromJs, Function, IntoJs, Object, Result, Value,
 };
+#[cfg(not(feature = "wasm-http"))]
 use tokio::{select, sync::Semaphore};
 
 use super::{
     headers::{Headers, HeadersGuard},
     response::Response,
-    security::ensure_url_access,
     Blob,
 };
+#[cfg(not(feature = "wasm-http"))]
+use super::security::ensure_url_access;
 
 // https://fetch.spec.whatwg.org/#port-blocking
 const BLOCKED_PORTS: [u16; 83] = [
@@ -42,6 +56,7 @@ const BLOCKED_PORTS: [u16; 83] = [
 
 const MAX_REDIRECT_COUNT: u32 = 20;
 
+#[cfg(not(feature = "wasm-http"))]
 pub fn init(global_client: HyperClient, globals: &Object) -> Result<()> {
     let connections = Arc::new(Semaphore::new(500));
 
@@ -154,6 +169,125 @@ pub fn init(global_client: HyperClient, globals: &Object) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "wasm-http")]
+pub fn init_wasm(globals: &Object) -> Result<()> {
+    globals.set(
+        "fetch",
+        Func::from(Async(move |ctx, resource, args| {
+            let start = Instant::now();
+            let options = get_wasm_fetch_options(&ctx, resource, args);
+
+            async move {
+                let options = options?;
+
+                // https://fetch.spec.whatwg.org/#scheme-fetch
+                if let Some((scheme, fragment)) = options.url.split_once(':') {
+                    match scheme {
+                        "http" | "https" => {},
+                        "data" => {
+                            return parse_data_url_wasm(&ctx, fragment, &options.method)
+                        },
+                        "about" | "blob" | "file" => {
+                            return Err(Exception::throw_type(&ctx, "Unsupported scheme"));
+                        },
+                        _ => return Err(Exception::throw_type(&ctx, "Invalid scheme")),
+                    }
+                }
+
+                let method_string = options.method.clone();
+                let mut url = options.url.clone();
+
+                // Build headers for WASI HTTP
+                let mut header_entries: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut detected_headers = HashSet::new();
+
+                if let Some(ref headers) = options.headers {
+                    for (name, value) in headers.iter() {
+                        detected_headers.insert(name.to_string());
+                        header_entries.push((name.to_string(), value.as_bytes().to_vec()));
+                    }
+                }
+
+                if !detected_headers.contains("user-agent") {
+                    header_entries.push((
+                        "user-agent".to_string(),
+                        ["llrt ", VERSION].concat().into_bytes(),
+                    ));
+                }
+                if !detected_headers.contains("accept-encoding") {
+                    header_entries.push((
+                        "accept-encoding".to_string(),
+                        b"br, gzip, deflate".to_vec(),
+                    ));
+                }
+                if !detected_headers.contains("accept-language") {
+                    header_entries.push(("accept-language".to_string(), b"*".to_vec()));
+                }
+                if !detected_headers.contains("accept") {
+                    header_entries.push(("accept".to_string(), b"*/*".to_vec()));
+                }
+
+                let body_bytes = if let Some(ref body) = options.body {
+                    Some(body.as_slice())
+                } else {
+                    None
+                };
+
+                let mut redirect_count = 0u32;
+                let wasi_res = loop {
+                    let res = crate::wasm_http::send_request(
+                        &method_string,
+                        &url,
+                        &header_entries,
+                        body_bytes,
+                    )
+                    .await
+                    .map_err(|e| Exception::throw_message(&ctx, &e))?;
+
+                    if (300..400).contains(&res.status) {
+                        if let Some(location) = res.headers.get("location") {
+                            if let Ok(location_str) = std::str::from_utf8(location) {
+                                if options.redirect == "manual" {
+                                    break res;
+                                } else if options.redirect == "error" {
+                                    return Err(Exception::throw_message(
+                                        &ctx,
+                                        "Unexpected redirect",
+                                    ));
+                                }
+
+                                redirect_count += 1;
+                                if redirect_count >= MAX_REDIRECT_COUNT {
+                                    return Err(Exception::throw_message(
+                                        &ctx,
+                                        "Max retries exceeded",
+                                    ));
+                                }
+
+                                url = location_str.to_string();
+                                continue;
+                            }
+                        }
+                    }
+
+                    break res;
+                };
+
+                Response::from_wasm_response(
+                    ctx,
+                    wasi_res,
+                    method_string,
+                    url,
+                    start,
+                    redirect_count > 0,
+                )
+            }
+        })),
+    )?;
+    Ok(())
+}
+
+#[cfg(not(feature = "wasm-http"))]
 fn parse_data_url<'js>(ctx: &Ctx<'js>, data_url: &str, method: &Method) -> Result<Response<'js>> {
     let (mime_type, data) = data_url
         .split_once(',')
@@ -202,6 +336,7 @@ fn parse_data_url<'js>(ctx: &Ctx<'js>, data_url: &str, method: &Method) -> Resul
     Response::new(ctx.clone(), Opt(Some(blob)), Opt(Some(options)))
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn build_request(
     ctx: &Ctx<'_>,
     method: &hyper::Method,
@@ -276,24 +411,29 @@ fn build_request(
     Ok((body, guard))
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn is_same_origin(uri: &Uri, initial_uri: &Uri) -> bool {
     is_same_scheme(uri, initial_uri)
         && is_same_host(uri, initial_uri)
         && is_same_port(uri, initial_uri)
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn is_same_scheme(uri: &Uri, initial_uri: &Uri) -> bool {
     uri.scheme() == initial_uri.scheme()
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn is_same_host(uri: &Uri, initial_uri: &Uri) -> bool {
     uri.host() == initial_uri.host()
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn is_same_port(uri: &Uri, initial_uri: &Uri) -> bool {
     uri.authority().and_then(|a| a.port()) == initial_uri.authority().and_then(|a| a.port())
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn should_change_method(prev_status: u16, method: &Method) -> bool {
     if matches!(prev_status, 301 | 302) {
         return *method == Method::POST;
@@ -306,6 +446,7 @@ fn should_change_method(prev_status: u16, method: &Method) -> bool {
     false
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn is_request_body_header_name(key: &str) -> bool {
     matches!(
         key,
@@ -313,15 +454,18 @@ fn is_request_body_header_name(key: &str) -> bool {
     )
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn is_cors_non_wildcard_request_header_name(key: &str) -> bool {
     matches!(key, "authorization")
 }
 
+#[cfg(not(feature = "wasm-http"))]
 struct BodyBytes<'js> {
     #[allow(dead_code)]
     object_bytes: ObjectBytes<'js>,
     body: Full<Bytes>,
 }
+#[cfg(not(feature = "wasm-http"))]
 impl<'js> BodyBytes<'js> {
     fn new(ctx: Ctx<'js>, object_bytes: ObjectBytes<'js>) -> Result<Self> {
         //this is safe since we hold on to ObjectBytes
@@ -331,6 +475,7 @@ impl<'js> BodyBytes<'js> {
     }
 }
 
+#[cfg(not(feature = "wasm-http"))]
 struct FetchOptions<'js> {
     method: hyper::Method,
     url: String,
@@ -341,6 +486,7 @@ struct FetchOptions<'js> {
     agent: Option<Class<'js, Agent>>,
 }
 
+#[cfg(not(feature = "wasm-http"))]
 fn get_fetch_options<'js>(
     ctx: &Ctx<'js>,
     resource: Value<'js>,
@@ -459,6 +605,173 @@ fn get_fetch_options<'js>(
     })
 }
 
+// WASM-specific types and functions
+#[cfg(feature = "wasm-http")]
+fn parse_data_url_wasm<'js>(
+    ctx: &Ctx<'js>,
+    data_url: &str,
+    method: &str,
+) -> Result<Response<'js>> {
+    let (mime_type, data) = data_url
+        .split_once(',')
+        .ok_or_else(|| Exception::throw_type(ctx, "Invalid data URL format"))?;
+
+    let mut is_base64 = false;
+    let mut content_type = String::with_capacity(10);
+    for (i, part) in mime_type.split(';').enumerate() {
+        let part = part.trim();
+        if i == 1 || i == 2 {
+            if part == "base64" {
+                is_base64 = true;
+                break;
+            }
+            content_type.push(';');
+        }
+        content_type.push_str(part)
+    }
+
+    let content_type = if content_type.starts_with(';') {
+        ["text/plain", &content_type].concat()
+    } else if content_type.is_empty() {
+        "text/plain;charset=US-ASCII".to_string()
+    } else {
+        content_type
+    };
+
+    let body = if method == "HEAD" {
+        vec![]
+    } else if is_base64 {
+        bytes_from_b64(data.as_bytes()).or_throw(ctx)?
+    } else {
+        let data = percent_decode_str(data).decode_utf8().or_throw(ctx)?;
+        data.as_bytes().into()
+    };
+
+    let blob = Blob::from_bytes(body, Some(content_type.clone())).into_js(ctx)?;
+
+    let headers = Object::new(ctx.clone())?;
+    headers.set("content-type", content_type)?;
+
+    let options = Object::new(ctx.clone())?;
+    options.set("url", data_url)?;
+    options.set("headers", headers)?;
+
+    Response::new(ctx.clone(), Opt(Some(blob)), Opt(Some(options)))
+}
+
+#[cfg(feature = "wasm-http")]
+struct WasmFetchOptions<'js> {
+    method: String,
+    url: String,
+    headers: Option<Headers>,
+    body: Option<Vec<u8>>,
+    redirect: String,
+    _marker: std::marker::PhantomData<&'js ()>,
+}
+
+#[cfg(feature = "wasm-http")]
+fn get_wasm_fetch_options<'js>(
+    ctx: &Ctx<'js>,
+    resource: Value<'js>,
+    opts: Opt<Value<'js>>,
+) -> Result<WasmFetchOptions<'js>> {
+    let mut url = None;
+    let mut resource_opts = None;
+    let mut arg_opts = None;
+    let mut headers = None;
+    let mut method = None;
+    let mut body = None;
+    let mut redirect = String::from("");
+
+    if let Some(obj) = resource.as_object() {
+        let obj = obj.clone();
+        if obj.instance_of::<crate::Request>() {
+            resource_opts = Some(obj);
+        } else if let Some(to_string) = obj.get::<_, Option<Function>>(PredefinedAtom::ToString)? {
+            url = Some(to_string.call::<_, String>((This(obj),))?);
+        } else {
+            resource_opts = Some(obj);
+        }
+    } else {
+        url = Some(resource.get::<Coerced<String>>()?.to_string());
+    }
+
+    if let Some(options) = opts.0 {
+        arg_opts = options.into_object();
+    }
+
+    if resource_opts.is_some() || arg_opts.is_some() {
+        if let Some(method_opt) =
+            get_option::<String>("method", arg_opts.as_ref(), resource_opts.as_ref())?
+        {
+            let m = method_opt.as_str();
+            if !matches!(
+                m,
+                "GET" | "POST" | "PUT" | "CONNECT" | "HEAD" | "PATCH" | "DELETE" | "OPTIONS"
+                    | "TRACE"
+            ) {
+                return Err(Exception::throw_type(
+                    ctx,
+                    &["Invalid HTTP method: ", m].concat(),
+                ));
+            }
+            method = Some(method_opt);
+        }
+
+        if let Some(body_opt) =
+            get_option::<Value>("body", arg_opts.as_ref(), resource_opts.as_ref())?
+        {
+            let bytes = if let Ok(blob) = Class::<Blob>::from_value(&body_opt) {
+                let blob = blob.borrow();
+                blob.get_bytes()
+            } else {
+                let obj_bytes = ObjectBytes::from(ctx, &body_opt)?;
+                obj_bytes.as_bytes(ctx)?.to_vec()
+            };
+            body = Some(bytes);
+        }
+
+        if let Some(url_opt) =
+            get_option::<String>("url", arg_opts.as_ref(), resource_opts.as_ref())?
+        {
+            url = Some(url_opt);
+        }
+
+        if let Some(headers_op) =
+            get_option::<Value>("headers", arg_opts.as_ref(), resource_opts.as_ref())?
+        {
+            headers = Some(Headers::from_value(ctx, headers_op, HeadersGuard::None)?);
+        }
+
+        if let Some(redirect_opt) =
+            get_option::<String>("redirect", arg_opts.as_ref(), resource_opts.as_ref())?
+        {
+            let redirect_str = redirect_opt.as_str();
+            if !matches!(redirect_str, "follow" | "manual" | "error") {
+                return Err(Exception::throw_type(
+                    ctx,
+                    &["Invalid redirect option: ", redirect_str].concat(),
+                ));
+            }
+            redirect.push_str(redirect_str);
+        }
+    }
+
+    let url = match url {
+        Some(url) => url,
+        None => return Err(Exception::throw_reference(ctx, "Missing required url")),
+    };
+
+    Ok(WasmFetchOptions {
+        method: method.unwrap_or_else(|| "GET".to_string()),
+        url,
+        headers,
+        body,
+        redirect,
+        _marker: std::marker::PhantomData,
+    })
+}
+
 fn get_option<'js, V: FromJs<'js> + Sized>(
     arg: &str,
     a: Option<&Object<'js>>,
@@ -479,7 +792,7 @@ fn get_option<'js, V: FromJs<'js> + Sized>(
     Ok(None)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "wasm-http")))]
 mod tests {
     use std::io::Read;
 

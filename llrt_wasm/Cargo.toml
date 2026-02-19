@@ -1,0 +1,25 @@
+[package]
+name = "llrt_wasm"
+version = "0.8.0-beta"
+edition = "2021"
+license-file = "LICENSE"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["wasm"]
+wasm = ["llrt_core/wasm"]
+
+[dependencies]
+constcat = { version = "0.6", default-features = false }
+llrt_core = { path = "../llrt_core", default-features = false }
+tokio = { version = "1", features = [
+    "rt",
+    "time",
+    "sync",
+    "macros",
+], default-features = false }
+tracing = { version = "0.1", features = ["log"], default-features = false }
+tracing-core = { version = "0.1", default-features = false }
+wasip3 = "0.4"

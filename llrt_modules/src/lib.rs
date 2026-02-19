@@ -33,7 +33,7 @@ mod modules {
     pub use llrt_events as events;
     #[cfg(feature = "exceptions")]
     pub use llrt_exceptions as exceptions;
-    #[cfg(feature = "fetch")]
+    #[cfg(any(feature = "fetch", feature = "fetch-wasm"))]
     pub use llrt_fetch as fetch;
     #[cfg(feature = "fs")]
     pub use llrt_fs as fs;

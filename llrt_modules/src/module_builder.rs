@@ -107,7 +107,7 @@ impl Default for ModuleBuilder {
         {
             builder = builder.with_module(crate::modules::https::HttpsModule);
         }
-        #[cfg(feature = "fetch")]
+        #[cfg(any(feature = "fetch", feature = "fetch-wasm"))]
         {
             builder = builder.with_global(crate::modules::fetch::init);
         }

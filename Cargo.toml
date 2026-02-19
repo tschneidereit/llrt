@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+default-members = ["llrt"]
 
 members = [
   "libs/llrt_build",
@@ -42,6 +43,7 @@ members = [
   "llrt_modules",
   "llrt_core",
   "llrt",
+  "llrt_wasm",
 ]
 
 [profile.flame]

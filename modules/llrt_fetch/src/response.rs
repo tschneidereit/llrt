@@ -8,17 +8,22 @@ use std::{
 };
 
 use either::Either;
+#[cfg(not(feature = "wasm-http"))]
 use http_body_util::BodyExt;
+#[cfg(not(feature = "wasm-http"))]
 use hyper::{
     body::{Body, Incoming},
     header::HeaderName,
 };
+#[cfg(not(feature = "wasm-http"))]
 use llrt_abort::AbortSignal;
 use llrt_context::CtxExtension;
 use llrt_json::{parse::json_parse, stringify::json_stringify};
 use llrt_url::{url_class::URL, url_search_params::URLSearchParams};
 use llrt_utils::bytes::ObjectBytes;
-use llrt_utils::{mc_oneshot, result::ResultExt};
+#[cfg(not(feature = "wasm-http"))]
+use llrt_utils::mc_oneshot;
+use llrt_utils::result::ResultExt;
 use once_cell::sync::Lazy;
 use rquickjs::{
     atom::PredefinedAtom,
@@ -27,14 +32,16 @@ use rquickjs::{
     ArrayBuffer, Class, Coerced, Ctx, Exception, IntoJs, JsLifetime, Object, Result, TypedArray,
     Undefined, Value,
 };
+#[cfg(not(feature = "wasm-http"))]
 use tokio::select;
 
 use super::{
     headers::{Headers, HeadersGuard, HEADERS_KEY_CONTENT_TYPE},
-    incoming::{self, IncomingReceiver},
     strip_bom, Blob, FormData, MIME_TYPE_FORM_DATA, MIME_TYPE_FORM_URLENCODED, MIME_TYPE_JSON,
     MIME_TYPE_OCTET_STREAM, MIME_TYPE_TEXT,
 };
+#[cfg(not(feature = "wasm-http"))]
+use super::incoming::{self, IncomingReceiver};
 
 static STATUS_TEXTS: Lazy<HashMap<u16, &'static str>> = Lazy::new(|| {
     let mut map = HashMap::new();
@@ -104,9 +111,17 @@ static STATUS_TEXTS: Lazy<HashMap<u16, &'static str>> = Lazy::new(|| {
     map
 });
 
+#[cfg(not(feature = "wasm-http"))]
 enum BodyVariant<'js> {
     Incoming(Option<hyper::Response<Incoming>>),
     Cloned(Option<hyper::Response<IncomingReceiver>>),
+    Provided(Option<Value<'js>>),
+    Empty,
+}
+
+#[cfg(feature = "wasm-http")]
+enum BodyVariant<'js> {
+    Buffered(Option<Vec<u8>>),
     Provided(Option<Value<'js>>),
     Empty,
 }
@@ -122,6 +137,7 @@ pub struct Response<'js> {
     status_text: Option<String>,
     redirected: bool,
     headers: Class<'js, Headers>,
+    #[cfg(not(feature = "wasm-http"))]
     abort_receiver: Option<mc_oneshot::Receiver<Value<'js>>>,
 }
 
@@ -148,6 +164,7 @@ impl<'js> Response<'js> {
         let mut status = 200;
         let mut headers = None;
         let mut status_text = None;
+        #[cfg(not(feature = "wasm-http"))]
         let mut abort_receiver = None;
 
         if let Some(opt) = options.0 {
@@ -168,6 +185,7 @@ impl<'js> Response<'js> {
                 status_text = Some(status_text_opt);
             }
 
+            #[cfg(not(feature = "wasm-http"))]
             if let Some(signal) = opt.get::<_, Option<Class<AbortSignal>>>("signal")? {
                 abort_receiver = Some(signal.borrow().sender.subscribe())
             }
@@ -233,6 +251,7 @@ impl<'js> Response<'js> {
             redirected: false,
             headers,
             content_encoding,
+            #[cfg(not(feature = "wasm-http"))]
             abort_receiver,
         })
     }
@@ -294,8 +313,12 @@ impl<'js> Response<'js> {
         let body = self.body.read().unwrap();
         let body = &*body;
         match body {
+            #[cfg(not(feature = "wasm-http"))]
             BodyVariant::Incoming(response) => response.is_none(),
+            #[cfg(not(feature = "wasm-http"))]
             BodyVariant::Cloned(response) => response.is_none(),
+            #[cfg(feature = "wasm-http")]
+            BodyVariant::Buffered(data) => data.is_none(),
             BodyVariant::Provided(value) => value.is_none(),
             BodyVariant::Empty => false,
         }
@@ -355,6 +378,7 @@ impl<'js> Response<'js> {
         let mut body = self.body.write().unwrap();
         let body_mutex = &mut *body;
         let body = match body_mutex {
+            #[cfg(not(feature = "wasm-http"))]
             BodyVariant::Incoming(incoming) => {
                 if let Some(response) = incoming.take() {
                     let (head, incoming_response) = response.into_parts();
@@ -372,7 +396,10 @@ impl<'js> Response<'js> {
                     BodyVariant::Incoming(None)
                 }
             },
+            #[cfg(not(feature = "wasm-http"))]
             BodyVariant::Cloned(incoming) => BodyVariant::Cloned(incoming.clone()),
+            #[cfg(feature = "wasm-http")]
+            BodyVariant::Buffered(data) => BodyVariant::Buffered(data.clone()),
             BodyVariant::Provided(provided) => BodyVariant::Provided(provided.clone()),
             BodyVariant::Empty => BodyVariant::Empty,
         };
@@ -387,6 +414,7 @@ impl<'js> Response<'js> {
             redirected: self.redirected,
             headers: Class::<Headers>::instance(ctx, self.headers.borrow().clone())?,
             content_encoding: self.content_encoding.clone(),
+            #[cfg(not(feature = "wasm-http"))]
             abort_receiver: self.abort_receiver.clone(),
         })
     }
@@ -403,6 +431,7 @@ impl<'js> Response<'js> {
             redirected: false,
             headers: Class::instance(ctx.clone(), Headers::default())?,
             content_encoding: None,
+            #[cfg(not(feature = "wasm-http"))]
             abort_receiver: None,
         })
     }
@@ -459,6 +488,7 @@ impl<'js> Response<'js> {
             redirected: false,
             headers,
             content_encoding,
+            #[cfg(not(feature = "wasm-http"))]
             abort_receiver: None,
         })
     }
@@ -490,12 +520,14 @@ impl<'js> Response<'js> {
             redirected: false,
             headers,
             content_encoding: None,
+            #[cfg(not(feature = "wasm-http"))]
             abort_receiver: None,
         })
     }
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(feature = "wasm-http"))]
 impl<'js> Response<'js> {
     pub fn from_incoming(
         ctx: Ctx<'js>,
@@ -537,8 +569,8 @@ impl<'js> Response<'js> {
         })
     }
 
-    #[allow(clippy::await_holding_lock)] //clippy complains about guard being held across await points but we drop the guard before awaiting
-    #[allow(clippy::readonly_write_lock)] //clippy complains about lock being read only but we mutate the value
+    #[allow(clippy::await_holding_lock)]
+    #[allow(clippy::readonly_write_lock)]
     async fn take_bytes(&self, ctx: &Ctx<'js>) -> Result<Option<Vec<u8>>> {
         let mut body_guard = self.body.write().unwrap();
         let body = &mut *body_guard;
@@ -604,6 +636,110 @@ impl<'js> Response<'js> {
             Ok(data)
         } else {
             Ok(bytes.to_vec())
+        }
+    }
+
+    fn get_headers(&self, ctx: &Ctx<'js>) -> Result<Headers> {
+        Headers::from_value(ctx, self.headers().as_value().clone(), HeadersGuard::None)
+    }
+
+    fn get_header_value(&self, ctx: &Ctx<'js>, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .get_headers(ctx)?
+            .iter()
+            .find_map(|(k, v)| (k == key).then(|| v.to_string())))
+    }
+}
+
+#[cfg(feature = "wasm-http")]
+impl<'js> Response<'js> {
+    pub fn from_wasm_response(
+        ctx: Ctx<'js>,
+        response: crate::wasm_http::WasiHttpResponse,
+        method: String,
+        url: String,
+        start: Instant,
+        redirected: bool,
+    ) -> Result<Self> {
+        use std::collections::BTreeMap;
+
+        let content_encoding = response
+            .headers
+            .get("content-encoding")
+            .and_then(|v| String::from_utf8(v.clone()).ok());
+
+        let mut header_map = BTreeMap::new();
+        for (name, value) in &response.headers {
+            let value_str = String::from_utf8_lossy(value).to_string();
+            header_map.insert(name.clone(), Coerced(value_str));
+        }
+        let headers = Headers::from_map(&ctx, header_map, HeadersGuard::Response);
+        let headers = Class::instance(ctx.clone(), headers)?;
+
+        let status = response.status;
+        let body = if response.body.is_empty() {
+            BodyVariant::Empty
+        } else {
+            BodyVariant::Buffered(Some(response.body))
+        };
+
+        Ok(Self {
+            body: RwLock::new(body),
+            content_encoding,
+            method,
+            url,
+            start,
+            status,
+            status_text: None,
+            redirected,
+            headers,
+        })
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[allow(clippy::readonly_write_lock)]
+    async fn take_bytes(&self, ctx: &Ctx<'js>) -> Result<Option<Vec<u8>>> {
+        let mut body_guard = self.body.write().unwrap();
+        let body = &mut *body_guard;
+        let bytes = match body {
+            BodyVariant::Buffered(ref mut data) => {
+                let data = data
+                    .take()
+                    .ok_or(Exception::throw_message(ctx, "Already read"))?;
+                drop(body_guard);
+                self.decompress_bytes(ctx, data)?
+            },
+            BodyVariant::Provided(provided) => {
+                let provided = provided
+                    .take()
+                    .ok_or(Exception::throw_message(ctx, "Already read"))?;
+                drop(body_guard);
+                if let Some(blob) = provided.as_object().and_then(Class::<Blob>::from_object) {
+                    let blob = blob.borrow();
+                    blob.get_bytes()
+                } else {
+                    let bytes = ObjectBytes::from(ctx, &provided)?;
+                    bytes.as_bytes(ctx)?.to_vec()
+                }
+            },
+            BodyVariant::Empty => return Ok(None),
+        };
+
+        Ok(Some(bytes))
+    }
+
+    fn decompress_bytes(&self, ctx: &Ctx<'js>, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        if let Some(content_encoding) = self.content_encoding.as_deref() {
+            let mut data: Vec<u8> = Vec::with_capacity(bytes.len());
+            match content_encoding {
+                "br" => llrt_compression::brotli::decoder(&bytes[..]).read_to_end(&mut data)?,
+                "gzip" => llrt_compression::gz::decoder(&bytes[..]).read_to_end(&mut data)?,
+                "deflate" => llrt_compression::zlib::decoder(&bytes[..]).read_to_end(&mut data)?,
+                _ => return Err(Exception::throw_message(ctx, "Unsupported encoding")),
+            };
+            Ok(data)
+        } else {
+            Ok(bytes)
         }
     }
 

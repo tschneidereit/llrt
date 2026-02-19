@@ -4,6 +4,7 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
+#[cfg(not(feature = "wasm-http"))]
 use hyper::HeaderMap;
 use llrt_utils::{
     class::{CustomInspect, IteratorDef},
@@ -238,6 +239,7 @@ impl Headers {
         self.headers.iter().map(|(k, v)| (k.as_ref(), v.as_ref()))
     }
 
+    #[cfg(not(feature = "wasm-http"))]
     pub fn from_http_headers(header_map: &HeaderMap, guard: HeadersGuard) -> Result<Self> {
         let mut headers = Vec::new();
         for (n, v) in header_map.iter() {

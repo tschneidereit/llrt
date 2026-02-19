@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 use llrt_buffer::Blob;
+#[cfg(not(feature = "wasm-http"))]
 use llrt_http::HTTP_CLIENT;
 use llrt_utils::{
     class::CustomInspectExtension,
@@ -10,17 +11,23 @@ use llrt_utils::{
 use rquickjs::{Class, Ctx, Result};
 use std::borrow::Cow;
 
+#[cfg(not(feature = "wasm-http"))]
 pub use self::security::{get_allow_list, get_deny_list, set_allow_list, set_deny_list};
 use self::{form_data::FormData, headers::Headers, request::Request, response::Response};
 
+#[cfg(not(feature = "wasm-http"))]
 mod body;
 pub mod fetch;
 pub mod form_data;
 pub mod headers;
+#[cfg(not(feature = "wasm-http"))]
 mod incoming;
 pub mod request;
 pub mod response;
+#[cfg(not(feature = "wasm-http"))]
 mod security;
+#[cfg(feature = "wasm-http")]
+pub(crate) mod wasm_http;
 
 const MIME_TYPE_FORM_URLENCODED: &str = "application/x-www-form-urlencoded;charset=UTF-8";
 const MIME_TYPE_TEXT: &str = "text/plain;charset=UTF-8";
@@ -48,8 +55,16 @@ pub fn init(ctx: &Ctx) -> Result<()> {
 
     BasePrimordials::init(ctx)?;
 
-    //init eagerly
-    fetch::init(HTTP_CLIENT.as_ref().or_throw(ctx)?.clone(), &globals)?;
+    #[cfg(not(feature = "wasm-http"))]
+    {
+        //init eagerly
+        fetch::init(HTTP_CLIENT.as_ref().or_throw(ctx)?.clone(), &globals)?;
+    }
+
+    #[cfg(feature = "wasm-http")]
+    {
+        fetch::init_wasm(&globals)?;
+    }
 
     Class::<FormData>::define(&globals)?;
 

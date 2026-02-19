@@ -14,11 +14,27 @@ path = "src/lib.rs"
 [features]
 default = ["http1", "http2", "compression-c", "webpki-roots", "tls-ring"]
 
-http1 = ["hyper/http1", "llrt_http/http1"]
-http2 = ["hyper/http2", "llrt_http/http2"]
+http1 = [
+  "dep:hyper",
+  "hyper/http1",
+  "dep:llrt_http",
+  "llrt_http/http1",
+  "dep:http-body-util",
+]
+http2 = [
+  "dep:hyper",
+  "hyper/http2",
+  "dep:llrt_http",
+  "llrt_http/http2",
+  "dep:http-body-util",
+]
 
 compression-c = ["llrt_compression/all-c"]
 compression-rust = ["llrt_compression/all-rust"]
+compression-wasm = [
+  "llrt_compression/brotli-rust",
+  "llrt_compression/flate2-rust",
+]
 
 webpki-roots = ["llrt_http/webpki-roots"]
 native-roots = ["llrt_http/native-roots"]
@@ -28,18 +44,23 @@ tls-aws-lc = ["llrt_http/tls-aws-lc", "llrt_test_tls/tls-aws-lc"]
 tls-graviola = ["llrt_http/tls-graviola", "llrt_test_tls/tls-graviola"]
 tls-openssl = ["llrt_http/tls-openssl", "llrt_test_tls/tls-openssl"]
 
+# WASM HTTP support via wasip3 (replaces hyper/rustls/llrt_http)
+wasm-http = ["dep:wasip3", "dep:url", "dep:wit-bindgen"]
+
 [dependencies]
 bytes = { version = "1", default-features = false }
 either = { version = "1", default-features = false }
-http-body-util = { version = "0.1", default-features = false }
-hyper = { version = "1", features = ["client"], default-features = false }
+http-body-util = { version = "0.1", default-features = false, optional = true }
+hyper = { version = "1", features = [
+  "client",
+], default-features = false, optional = true }
 itoa = { version = "1", default-features = false }
 llrt_abort = { version = "0.8.0-beta", path = "../llrt_abort" }
 llrt_buffer = { version = "0.8.0-beta", path = "../llrt_buffer" }
 llrt_compression = { version = "0.8.0-beta", path = "../../libs/llrt_compression", default-features = false }
 llrt_context = { version = "0.8.0-beta", path = "../../libs/llrt_context" }
 llrt_encoding = { version = "0.8.0-beta", path = "../../libs/llrt_encoding" }
-llrt_http = { version = "0.8.0-beta", default-features = false, path = "../llrt_http" }
+llrt_http = { version = "0.8.0-beta", default-features = false, path = "../llrt_http", optional = true }
 llrt_json = { version = "0.8.0-beta", path = "../../libs/llrt_json" }
 llrt_url = { version = "0.8.0-beta", path = "../llrt_url" }
 llrt_utils = { version = "0.8.0-beta", path = "../../libs/llrt_utils", default-features = false }
@@ -58,6 +79,13 @@ tokio = { version = "1", features = [
   "sync",
 ], default-features = false }
 tracing = { version = "0.1", default-features = false }
+url = { version = "2", features = [
+  "std",
+], default-features = false, optional = true }
+wasip3 = { version = "0.4", optional = true }
+wit-bindgen = { version = "0.51", features = [
+  "async-spawn",
+], default-features = false, optional = true }
 
 [dev-dependencies]
 llrt_compression = { version = "0.8.0-beta", path = "../../libs/llrt_compression" }
