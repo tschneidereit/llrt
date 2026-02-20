@@ -4,6 +4,7 @@ TARGET_darwin_x86_64 = x86_64-apple-darwin
 TARGET_darwin_arm64 = aarch64-apple-darwin
 TARGET_windows_x86_64 = x86_64-pc-windows-gnu
 TARGET_windows_arm64 = aarch64-is-not-yet-supported
+TARGET_wasi = wasm32-wasip2
 RUST_VERSION = nightly
 TOOLCHAIN = +$(RUST_VERSION)
 BUILD_ARG = $(TOOLCHAIN) build -r
@@ -102,6 +103,32 @@ $(foreach target,$(RELEASE_TARGETS),$(eval $(call release_template,$(target),-no
 
 build: js
 	cargo $(BUILD_ARG) --target $(CURRENT_TARGET)
+
+build-wasm: clean-js | js
+	cargo $(TOOLCHAIN) build -p llrt_wasm --target $(TARGET_wasi) --no-default-features --features wasm
+
+check-wasm:
+	cargo $(TOOLCHAIN) check -p llrt_wasm --target $(TARGET_wasi) --no-default-features --features wasm
+
+test-wasm-smoke: build-wasm
+	wasmtime run \
+		-W component-model-async=y \
+		-W component-model-async-builtins=y \
+		-W component-model-async-stackful=y \
+		-S p3=y -S http=y -S inherit-network=y \
+		--dir . \
+		target/$(TARGET_wasi)/debug/llrt_wasm.wasm \
+		test_wasm.mjs
+
+test-wasm-network: build-wasm
+	wasmtime run \
+		-W component-model-async=y \
+		-W component-model-async-builtins=y \
+		-W component-model-async-stackful=y \
+		-S p3=y -S http=y -S inherit-network=y \
+		--dir . \
+		target/$(TARGET_wasi)/debug/llrt_wasm.wasm \
+		test_wasm_network.mjs
 
 ifeq ($(DETECTED_OS),windows)
 stdlib:
@@ -276,4 +303,4 @@ check-crates:
 	  cargo check -p "$$crate"; \
 	done
 
-.PHONY: libs check check-all check-crates libs-arm64 libs-x64 toolchain clean-js release-linux release-darwin release-windows lambda stdlib stdlib-x64 stdlib-arm64 test test-ci run js run-release build release clean flame deploy
+.PHONY: libs check check-all check-crates libs-arm64 libs-x64 toolchain clean-js release-linux release-darwin release-windows lambda stdlib stdlib-x64 stdlib-arm64 test test-ci run js run-release build build-wasm check-wasm test-wasm-smoke test-wasm-network release clean flame deploy

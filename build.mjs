@@ -48,6 +48,7 @@ const ENTRYPOINTS = [
   "stream",
   "stream/promises",
   "@llrt/test/index",
+  "@llrt/test/index_wasi",
   "@llrt/test/worker",
 ];
 

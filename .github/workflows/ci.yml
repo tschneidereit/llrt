@@ -30,6 +30,56 @@ jobs:
             echo "console.log(123);" > "bundle/js/test$i.js"
           done
           cargo clippy --all-targets -- -D warnings
+  wasi:
+    needs:
+      - check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: nightly
+          targets: wasm32-wasip2
+      - name: Build WASI component
+        run: cargo +nightly build -p llrt_wasm --target wasm32-wasip2 --no-default-features --features wasm
+  wasi-core-smoke:
+    needs:
+      - wasi
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: nightly
+          targets: wasm32-wasip2
+      - name: Install wasmtime
+        run: |
+          curl -fsSL https://wasmtime.dev/install.sh | bash
+          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+      - name: Run WASI core smoke tests
+        run: make test-wasm-smoke
+  wasi-network-smoke:
+    needs:
+      - wasi
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: nightly
+          targets: wasm32-wasip2
+      - name: Install wasmtime
+        run: |
+          curl -fsSL https://wasmtime.dev/install.sh | bash
+          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+      - name: Run WASI network smoke tests
+        run: make test-wasm-network
   build:
     needs:
       - check

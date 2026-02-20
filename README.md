@@ -84,6 +84,10 @@ rustup toolchain install nightly
 rustup target add wasm32-wasip2 --toolchain nightly
 
 cargo +nightly build -p llrt_wasm --target wasm32-wasip2 --no-default-features --features=wasm
+
+# Or use make targets
+make build-wasm
+make check-wasm
 ```
 
 Output artifact:
@@ -116,6 +120,13 @@ wasmtime run \
   --dir . \
   target/wasm32-wasip2/debug/llrt_wasm.wasm \
   -e "fetch('https://httpbin.org/get').then(r => r.json()).then(console.log)"
+```
+
+WASI smoke checks:
+
+```bash
+make test-wasm-smoke
+make test-wasm-network
 ```
 
 ### Current WASI limitations

@@ -53,6 +53,31 @@ describe(`ok`, () => {
   });
 });
 
+describe(`strictEqual`, () => {
+  it("should pass for strictly equal values", () => {
+    expect(assert.strictEqual(1, 1)).toBeUndefined();
+    expect(assert.strictEqual("a", "a")).toBeUndefined();
+  });
+
+  it("should throw for non-equal values", () => {
+    expect(() => assert.strictEqual(1, 2)).toThrow(
+      "AssertionError: Expected values to be strictly equal"
+    );
+  });
+});
+
+describe(`notStrictEqual`, () => {
+  it("should pass for different values", () => {
+    expect(assert.notStrictEqual(1, 2)).toBeUndefined();
+  });
+
+  it("should throw for equal values", () => {
+    expect(() => assert.notStrictEqual(1, 1)).toThrow(
+      "AssertionError: Expected values to be strictly different"
+    );
+  });
+});
+
 it("Should be returned 'undefined' (So it's not an error)", () => {
   expect(assert(true)).toBeUndefined();
   expect(assert(1)).toBeUndefined();

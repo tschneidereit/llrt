@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::uninlined_format_args)]
 
+#[cfg(target_arch = "wasm32")]
+compile_error!(
+    "The `llrt` binary is not supported for wasm32 targets. Build `llrt_wasm` instead: cargo +nightly build -p llrt_wasm --target wasm32-wasip2 --no-default-features --features wasm"
+);
+
 use std::{
     env,
     error::Error,

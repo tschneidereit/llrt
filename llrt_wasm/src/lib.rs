@@ -228,7 +228,7 @@ async fn run_tests(vm: &Vm, args: &[String]) -> Result<(), String> {
 
     vm.run(
         r#"
-        import "llrt:test/index"
+        import "llrt:test/index_wasi"
     "#,
         false,
         false,

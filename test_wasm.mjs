@@ -59,7 +59,11 @@ try {
 // 8. assert
 try {
     const assert = await import('node:assert');
-    const strictEqual = assert.strictEqual || assert.default?.strictEqual;
+    const assertExport = assert.default ?? assert;
+    const strictEqual = assertExport.strictEqual || assert.strictEqual;
+    if (typeof strictEqual !== 'function') {
+        throw new Error('strictEqual export missing');
+    }
     strictEqual(1, 1);
     let threw = false;
     try { strictEqual(1, 2); } catch (e) { threw = true; }
