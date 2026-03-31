@@ -17,27 +17,26 @@ use hyper::{
 };
 #[cfg(not(feature = "wasm-http"))]
 use llrt_abort::AbortSignal;
-use llrt_context::CtxExtension;
-use llrt_json::{parse::json_parse, stringify::json_stringify};
+use llrt_json::parse::json_parse;
 use llrt_url::{url_class::URL, url_search_params::URLSearchParams};
 use llrt_utils::bytes::ObjectBytes;
 #[cfg(not(feature = "wasm-http"))]
 use llrt_utils::mc_oneshot;
-use llrt_utils::result::ResultExt;
 use once_cell::sync::Lazy;
 use rquickjs::{
     atom::PredefinedAtom,
     class::{Trace, Tracer},
     function::Opt,
+    function::This,
     ArrayBuffer, Class, Coerced, Ctx, Exception, IntoJs, JsLifetime, Object, Result, TypedArray,
-    Undefined, Value,
+    Function, Null, Value,
 };
 #[cfg(not(feature = "wasm-http"))]
 use tokio::select;
 
 use super::{
     headers::{Headers, HeadersGuard, HEADERS_KEY_CONTENT_TYPE},
-    strip_bom, Blob, FormData, MIME_TYPE_FORM_DATA, MIME_TYPE_FORM_URLENCODED, MIME_TYPE_JSON,
+    strip_bom, Blob, FormData, MIME_TYPE_FORM_DATA, MIME_TYPE_FORM_URLENCODED,
     MIME_TYPE_OCTET_STREAM, MIME_TYPE_TEXT,
 };
 #[cfg(not(feature = "wasm-http"))]
@@ -111,6 +110,16 @@ static STATUS_TEXTS: Lazy<HashMap<u16, &'static str>> = Lazy::new(|| {
     map
 });
 
+fn is_valid_status_text(value: &str) -> bool {
+    !value.contains('\r')
+        && !value.contains('\n')
+        && value.chars().all(|ch| (ch as u32) <= 0xFF)
+}
+
+fn is_null_body_status(status: u16) -> bool {
+    matches!(status, 101 | 103 | 204 | 205 | 304)
+}
+
 #[cfg(not(feature = "wasm-http"))]
 enum BodyVariant<'js> {
     Incoming(Option<hyper::Response<Incoming>>),
@@ -136,6 +145,7 @@ pub struct Response<'js> {
     status: u16,
     status_text: Option<String>,
     redirected: bool,
+    response_type: &'static str,
     headers: Class<'js, Headers>,
     #[cfg(not(feature = "wasm-http"))]
     abort_receiver: Option<mc_oneshot::Receiver<Value<'js>>>,
@@ -163,7 +173,7 @@ impl<'js> Response<'js> {
         let mut url = "".into();
         let mut status = 200;
         let mut headers = None;
-        let mut status_text = None;
+        let mut status_text = Some(String::new());
         #[cfg(not(feature = "wasm-http"))]
         let mut abort_receiver = None;
 
@@ -181,7 +191,10 @@ impl<'js> Response<'js> {
                     HeadersGuard::Response,
                 )?);
             }
-            if let Some(status_text_opt) = opt.get("statusText")? {
+            if let Some(status_text_opt) = opt.get::<_, Option<String>>("statusText")? {
+                if !is_valid_status_text(&status_text_opt) {
+                    return Err(Exception::throw_type(&ctx, "Invalid statusText"));
+                }
                 status_text = Some(status_text_opt);
             }
 
@@ -189,6 +202,13 @@ impl<'js> Response<'js> {
             if let Some(signal) = opt.get::<_, Option<Class<AbortSignal>>>("signal")? {
                 abort_receiver = Some(signal.borrow().sender.subscribe())
             }
+        }
+
+        if !(200..=599).contains(&status) {
+            return Err(Exception::throw_range(
+                &ctx,
+                "The status provided (0) is outside the range [200, 599].",
+            ));
         }
 
         let mut content_type: Option<String> = None;
@@ -227,6 +247,13 @@ impl<'js> Response<'js> {
             })
             .unwrap_or_else(|| BodyVariant::Empty);
 
+        if !matches!(body, BodyVariant::Empty) && is_null_body_status(status) {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Response with null body status cannot have body",
+            ));
+        }
+
         let mut headers = headers.unwrap_or_default();
         if !headers.has(ctx.clone(), HEADERS_KEY_CONTENT_TYPE.into())? {
             if let Some(value) = content_type {
@@ -249,6 +276,7 @@ impl<'js> Response<'js> {
             status,
             status_text,
             redirected: false,
+            response_type: "default",
             headers,
             content_encoding,
             #[cfg(not(feature = "wasm-http"))]
@@ -278,8 +306,8 @@ impl<'js> Response<'js> {
 
     //FIXME return readable stream when implemented
     #[qjs(get)]
-    pub fn body(&self) -> Undefined {
-        Undefined
+    pub fn body(&self) -> Null {
+        Null
     }
 
     #[qjs(get)]
@@ -289,10 +317,7 @@ impl<'js> Response<'js> {
 
     #[qjs(get, rename = "type")]
     fn response_type(&self) -> &'js str {
-        match &self.status {
-            0 => "error",
-            _ => "basic",
-        }
+        self.response_type
     }
 
     #[qjs(get, rename = PredefinedAtom::SymbolToStringTag)]
@@ -365,12 +390,33 @@ impl<'js> Response<'js> {
         let mime_type = self
             .get_header_value(&ctx, HEADERS_KEY_CONTENT_TYPE)?
             .unwrap_or(MIME_TYPE_OCTET_STREAM.into());
+        let mime_lower = mime_type.to_ascii_lowercase();
+
+        if mime_lower.starts_with("application/x-www-form-urlencoded") {
+            let form_data = FormData::default();
+            if let Some(bytes) = self.take_bytes(&ctx).await? {
+                for (name, value) in url::form_urlencoded::parse(&bytes).into_owned() {
+                    form_data.append(ctx.clone(), name, value.into_js(&ctx)?)?;
+                }
+            }
+            return Ok(form_data);
+        }
+
+        if !mime_lower.starts_with("multipart/form-data") {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Content-Type was not one of multipart/form-data",
+            ));
+        }
 
         if let Some(bytes) = self.take_bytes(&ctx).await? {
             let form_data = FormData::from_multipart_bytes(&ctx, &mime_type, bytes)?;
             return Ok(form_data);
         }
-        Ok(FormData::default())
+        Err(Exception::throw_type(
+            &ctx,
+            "Failed to parse multipart form data",
+        ))
     }
 
     pub(crate) fn clone(&self, ctx: Ctx<'js>) -> Result<Self> {
@@ -412,6 +458,7 @@ impl<'js> Response<'js> {
             status: self.status,
             status_text: self.status_text.clone(),
             redirected: self.redirected,
+            response_type: self.response_type,
             headers: Class::<Headers>::instance(ctx, self.headers.borrow().clone())?,
             content_encoding: self.content_encoding.clone(),
             #[cfg(not(feature = "wasm-http"))]
@@ -421,15 +468,22 @@ impl<'js> Response<'js> {
 
     #[qjs(static)]
     fn error(ctx: Ctx<'js>) -> Result<Self> {
+        let immutable_headers = Headers::from_value(
+            &ctx,
+            Value::new_null(ctx.clone()),
+            HeadersGuard::Immutable,
+        )?;
+
         Ok(Self {
             body: RwLock::new(BodyVariant::Empty),
             method: "".into(),
             url: "".into(),
             start: Instant::now(),
             status: 0,
-            status_text: None,
+            status_text: Some(String::new()),
             redirected: false,
-            headers: Class::instance(ctx.clone(), Headers::default())?,
+            response_type: "error",
+            headers: Class::instance(ctx.clone(), immutable_headers)?,
             content_encoding: None,
             #[cfg(not(feature = "wasm-http"))]
             abort_receiver: None,
@@ -437,20 +491,37 @@ impl<'js> Response<'js> {
     }
 
     #[qjs(static, rename = "json")]
-    fn json_static(ctx: Ctx<'js>, body: Value<'js>, options: Opt<Object<'js>>) -> Result<Self> {
+    fn json_static(ctx: Ctx<'js>, body: Value<'js>, options: Opt<Value<'js>>) -> Result<Self> {
         let mut status = 200;
-        let mut status_text = None;
+        let mut status_text = Some(String::new());
+        let options_obj = options.0.and_then(|value| value.into_object());
 
-        if let Some(ref opt) = options.0 {
+        if let Some(ref opt) = options_obj {
             if let Some(status_opt) = opt.get("status")? {
                 status = status_opt;
             }
-            if let Some(status_text_opt) = opt.get("statusText")? {
+            if let Some(status_text_opt) = opt.get::<_, Option<String>>("statusText")? {
+                if !is_valid_status_text(&status_text_opt) {
+                    return Err(Exception::throw_type(&ctx, "Invalid statusText"));
+                }
                 status_text = Some(status_text_opt);
             }
         }
 
-        let mut headers = if let Some(ref opt) = options.0 {
+        if !(200..=599).contains(&status) {
+            return Err(Exception::throw_range(
+                &ctx,
+                "The status provided (0) is outside the range [200, 599].",
+            ));
+        }
+        if is_null_body_status(status) {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Response with null body status cannot have body",
+            ));
+        }
+
+        let mut headers = if let Some(ref opt) = options_obj {
             let head = if let Some(headers_opt) = opt.get("headers")? {
                 headers_opt
             } else {
@@ -465,17 +536,29 @@ impl<'js> Response<'js> {
             headers.append(
                 ctx.clone(),
                 "content-type".into(),
-                MIME_TYPE_JSON.into_js(&ctx)?,
+                "application/json".into_js(&ctx)?,
             )?;
         }
 
         let headers = Class::instance(ctx.clone(), headers)?;
         let content_encoding = headers.get("content-encoding")?;
 
-        let body = if let Ok(Some(v)) = json_stringify(&ctx, body) {
-            BodyVariant::Provided(Some(v.into_js(&ctx)?))
-        } else {
+        let globals = ctx.globals();
+        let json_object: Object = globals.get("JSON")?;
+        let stringify: Function = json_object.get("stringify")?;
+        let serialized: Value = stringify.call((This(json_object), body))?;
+        let body = if serialized.is_undefined() {
             return Err(Exception::throw_type(&ctx, "Failed to convert JSON string"));
+        } else {
+            #[cfg(feature = "wasm-http")]
+            {
+                let encode_utf8: Function = ctx.eval("(s) => new TextEncoder().encode(s)")?;
+                let encoded: Value = encode_utf8.call((serialized.clone(),))?;
+                let encoded_bytes = ObjectBytes::from(&ctx, &encoded)?;
+                BodyVariant::Buffered(Some(encoded_bytes.as_bytes(&ctx)?.to_vec()))
+            }
+            #[cfg(not(feature = "wasm-http"))]
+            BodyVariant::Provided(Some(serialized))
         };
 
         Ok(Self {
@@ -486,6 +569,7 @@ impl<'js> Response<'js> {
             status,
             status_text,
             redirected: false,
+            response_type: "default",
             headers,
             content_encoding,
             #[cfg(not(feature = "wasm-http"))]
@@ -500,10 +584,17 @@ impl<'js> Response<'js> {
         status: Opt<u16>,
     ) -> Result<Self> {
         let status = status.0.unwrap_or(302_u16);
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Err(Exception::throw_range(
+                &ctx,
+                "The status provided is not a redirect status.",
+            ));
+        }
         let url = match url {
             Either::Left(url) => url.to_string(),
             Either::Right(url) => url.0,
         };
+        let _ = URL::from_str(ctx.clone(), &url)?;
 
         let mut header = BTreeMap::new();
         header.insert("location".to_string(), Coerced(url));
@@ -516,8 +607,9 @@ impl<'js> Response<'js> {
             url: "".into(),
             start: Instant::now(),
             status,
-            status_text: None,
+            status_text: Some(String::new()),
             redirected: false,
+            response_type: "default",
             headers,
             content_encoding: None,
             #[cfg(not(feature = "wasm-http"))]
@@ -564,6 +656,7 @@ impl<'js> Response<'js> {
             status: status.as_u16(),
             status_text: None,
             redirected,
+            response_type: "basic",
             headers,
             abort_receiver,
         })
@@ -692,6 +785,7 @@ impl<'js> Response<'js> {
             status,
             status_text: None,
             redirected,
+            response_type: "basic",
             headers,
         })
     }

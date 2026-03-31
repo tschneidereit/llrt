@@ -130,6 +130,30 @@ test-wasm-network: build-wasm
 		target/$(TARGET_wasi)/debug/llrt_wasm.wasm \
 		test_wasm_network.mjs
 
+test-wpt-wasm-smoke: export JS_MINIFY = 0
+test-wpt-wasm-smoke: export TEST_SUB_DIR = wpt
+test-wpt-wasm-smoke: build-wasm
+	wasmtime run \
+		-W component-model-async=y \
+		-W component-model-async-builtins=y \
+		-W component-model-async-stackful=y \
+		-S p3=y -S http=y -S inherit-network=y \
+		--dir . \
+		target/$(TARGET_wasi)/debug/llrt_wasm.wasm \
+		test -d bundle/js/__tests__/$(TEST_SUB_DIR) console
+
+test-wpt-wasm: export JS_MINIFY = 0
+test-wpt-wasm: export TEST_SUB_DIR = wpt
+test-wpt-wasm: build-wasm
+	wasmtime run \
+		-W component-model-async=y \
+		-W component-model-async-builtins=y \
+		-W component-model-async-stackful=y \
+		-S p3=y -S http=y -S inherit-network=y \
+		--dir . \
+		target/$(TARGET_wasi)/debug/llrt_wasm.wasm \
+		test -d bundle/js/__tests__/$(TEST_SUB_DIR)
+
 ifeq ($(DETECTED_OS),windows)
 stdlib:
 	rustup toolchain install $(RUST_VERSION) --target $(TARGET_windows_x86_64)
@@ -303,4 +327,4 @@ check-crates:
 	  cargo check -p "$$crate"; \
 	done
 
-.PHONY: libs check check-all check-crates libs-arm64 libs-x64 toolchain clean-js release-linux release-darwin release-windows lambda stdlib stdlib-x64 stdlib-arm64 test test-ci run js run-release build build-wasm check-wasm test-wasm-smoke test-wasm-network release clean flame deploy
+.PHONY: libs check check-all check-crates libs-arm64 libs-x64 toolchain clean-js release-linux release-darwin release-windows lambda stdlib stdlib-x64 stdlib-arm64 test test-ci run js run-release build build-wasm check-wasm test-wasm-smoke test-wasm-network test-wpt-wasm-smoke test-wpt-wasm release clean flame deploy

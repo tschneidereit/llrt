@@ -66,6 +66,7 @@ enum BodyVariant<'js> {
 pub struct Request<'js> {
     url: String,
     method: String,
+    cache: String,
     headers: Option<Class<'js, Headers>>,
     body: RwLock<BodyVariant<'js>>,
     #[cfg(not(feature = "wasm-http"))]
@@ -74,6 +75,41 @@ pub struct Request<'js> {
     keepalive: bool,
     #[cfg(not(feature = "wasm-http"))]
     agent: Option<Class<'js, Agent>>,
+}
+
+fn validate_request_url<'js>(ctx: &Ctx<'js>, url: &str) -> Result<()> {
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://:") || lower.starts_with("https://:") {
+        return Err(Exception::throw_type(ctx, "Invalid URL"));
+    }
+
+    if let Some(scheme_idx) = lower.find("://") {
+        let after_scheme = &url[scheme_idx + 3..];
+        let authority = after_scheme.split('/').next().unwrap_or(after_scheme);
+        if let Some(at_idx) = authority.rfind('@') {
+            let userinfo = &authority[..at_idx];
+            if userinfo.contains(':') || !userinfo.is_empty() {
+                return Err(Exception::throw_type(ctx, "Input URL has credentials"));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn is_http_method_token(method: &str) -> bool {
+    !method.is_empty()
+        && method.bytes().all(|byte| {
+            matches!(byte,
+                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' |
+                b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~' |
+                b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z'
+            )
+        })
+}
+
+fn is_simple_method(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "POST")
 }
 
 impl<'js> Trace<'js> for Request<'js> {
@@ -100,6 +136,7 @@ impl<'js> Request<'js> {
         let mut request = Self {
             url: "".into(),
             method: "GET".into(),
+            cache: "default".into(),
             headers: None,
             body: RwLock::new(BodyVariant::Empty),
             #[cfg(not(feature = "wasm-http"))]
@@ -125,9 +162,17 @@ impl<'js> Request<'js> {
             }
         }
         if request.headers.is_none() {
-            let headers = Class::instance(ctx, Headers::default())?;
+            let guard = if request.mode == RequestMode::NoCors {
+                HeadersGuard::RequestNoCors
+            } else {
+                HeadersGuard::Request
+            };
+            let headers = Headers::from_value(&ctx, Null.into_js(&ctx)?, guard)?;
+            let headers = Class::instance(ctx.clone(), headers)?;
             request.headers = Some(headers);
         }
+
+        validate_request_url(&ctx, &request.url)?;
 
         Ok(request)
     }
@@ -195,8 +240,53 @@ impl<'js> Request<'js> {
     }
 
     #[qjs(get)]
-    fn cache(&self) -> &'static str {
-        "no-store"
+    fn destination(&self) -> &'static str {
+        ""
+    }
+
+    #[qjs(get)]
+    fn referrer(&self) -> &'static str {
+        "about:client"
+    }
+
+    #[qjs(get, rename = "referrerPolicy")]
+    fn referrer_policy(&self) -> &'static str {
+        ""
+    }
+
+    #[qjs(get)]
+    fn cache(&self) -> String {
+        self.cache.clone()
+    }
+
+    #[qjs(get)]
+    fn credentials(&self) -> &'static str {
+        "same-origin"
+    }
+
+    #[qjs(get)]
+    fn redirect(&self) -> &'static str {
+        "follow"
+    }
+
+    #[qjs(get)]
+    fn duplex(&self) -> &'static str {
+        "half"
+    }
+
+    #[qjs(get)]
+    fn integrity(&self) -> &'static str {
+        ""
+    }
+
+    #[qjs(get, rename = "isReloadNavigation")]
+    fn is_reload_navigation(&self) -> bool {
+        false
+    }
+
+    #[qjs(get, rename = "isHistoryNavigation")]
+    fn is_history_navigation(&self) -> bool {
+        false
     }
 
     #[qjs(get)]
@@ -251,12 +341,33 @@ impl<'js> Request<'js> {
         let mime_type = self
             .get_header_value(&ctx, HEADERS_KEY_CONTENT_TYPE)?
             .unwrap_or(MIME_TYPE_OCTET_STREAM.into());
+        let mime_lower = mime_type.to_ascii_lowercase();
+
+        if mime_lower.starts_with("application/x-www-form-urlencoded") {
+            let form_data = FormData::default();
+            if let Some(bytes) = self.take_bytes(&ctx).await? {
+                for (name, value) in url::form_urlencoded::parse(&bytes).into_owned() {
+                    form_data.append(ctx.clone(), name, value.into_js(&ctx)?)?;
+                }
+            }
+            return Ok(form_data);
+        }
+
+        if !mime_lower.starts_with("multipart/form-data") {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Content-Type was not one of multipart/form-data",
+            ));
+        }
 
         if let Some(bytes) = self.take_bytes(&ctx).await? {
             let form_data = FormData::from_multipart_bytes(&ctx, &mime_type, bytes)?;
             return Ok(form_data);
         }
-        Ok(FormData::default())
+        Err(Exception::throw_type(
+            &ctx,
+            "Failed to parse multipart form data",
+        ))
     }
 
     fn clone(&mut self, ctx: Ctx<'js>) -> Result<Self> {
@@ -279,7 +390,8 @@ impl<'js> Request<'js> {
 
         Ok(Self {
             url: self.url.clone(),
-            method: self.url.clone(),
+            method: self.method.clone(),
+            cache: self.cache.clone(),
             headers,
             body: RwLock::new(body),
             #[cfg(not(feature = "wasm-http"))]
@@ -340,13 +452,85 @@ fn assign_request<'js>(request: &mut Request<'js>, ctx: Ctx<'js>, obj: &Object<'
     }
     if let Some(method) = obj.get_optional::<_, String>("method")? {
         let method = method.to_ascii_uppercase();
+        if !is_http_method_token(&method) {
+            return Err(Exception::throw_type(&ctx, "Invalid HTTP method"));
+        }
         if let "CONNECT" | "TRACE" | "TRACK" = method.as_str() {
             return Err(Exception::throw_type(&ctx, "This method is not allowed."));
         }
         request.method = method;
     }
     if let Some(mode) = obj.get_optional::<_, String>("mode")? {
-        request.mode = mode.try_into().or_throw(&ctx)?;
+        request.mode = mode
+            .try_into()
+            .map_err(|_| Exception::throw_type(&ctx, "Invalid request mode"))?;
+        if request.mode == RequestMode::Navigate {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': mode 'navigate' is not valid for Request",
+            ));
+        }
+    }
+    if request.mode == RequestMode::NoCors && !is_simple_method(&request.method) {
+        return Err(Exception::throw_type(
+            &ctx,
+            "Failed to construct 'Request': mode 'no-cors' disallows non-simple methods",
+        ));
+    }
+    if let Some(credentials) = obj.get_optional::<_, String>("credentials")? {
+        if !matches!(credentials.as_str(), "omit" | "same-origin" | "include") {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': invalid credentials value",
+            ));
+        }
+    }
+    if let Some(redirect) = obj.get_optional::<_, String>("redirect")? {
+        if !matches!(redirect.as_str(), "follow" | "error" | "manual") {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': invalid redirect value",
+            ));
+        }
+    }
+    if let Some(referrer_policy) = obj.get_optional::<_, String>("referrerPolicy")? {
+        if !matches!(
+            referrer_policy.as_str(),
+            "" | "no-referrer" | "no-referrer-when-downgrade" | "same-origin" | "origin" | "strict-origin" | "origin-when-cross-origin" | "strict-origin-when-cross-origin" | "unsafe-url"
+        ) {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': invalid referrerPolicy value",
+            ));
+        }
+    }
+    if let Some(referrer) = obj.get_optional::<_, String>("referrer")? {
+        if !referrer.is_empty() && referrer != "about:client" {
+            let _ = URL::from_str(ctx.clone(), &referrer)?;
+        }
+    }
+    if let Some(cache) = obj.get_optional::<_, String>("cache")? {
+        if !matches!(
+            cache.as_str(),
+            "default"
+                | "no-store"
+                | "reload"
+                | "no-cache"
+                | "force-cache"
+                | "only-if-cached"
+        ) {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': invalid cache value",
+            ));
+        }
+        request.cache = cache;
+    }
+    if request.cache == "only-if-cached" && request.mode != RequestMode::SameOrigin {
+        return Err(Exception::throw_type(
+            &ctx,
+            "Failed to construct 'Request': 'only-if-cached' requires 'same-origin' mode",
+        ));
     }
     if let Some(keepalive) = obj.get_optional::<_, Value>("keepalive")? {
         request.keepalive = if let Some(b) = keepalive.as_bool() {
@@ -355,6 +539,24 @@ fn assign_request<'js>(request: &mut Request<'js>, ctx: Ctx<'js>, obj: &Object<'
             n != 0.0
         } else {
             false
+        }
+    }
+
+    if let Some(window) = obj.get_optional::<_, Value>("window")? {
+        if !window.is_null() && !window.is_undefined() {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': 'window' option must be null",
+            ));
+        }
+    }
+
+    if let Some(priority) = obj.get_optional::<_, String>("priority")? {
+        if !matches!(priority.as_str(), "high" | "low" | "auto") {
+            return Err(Exception::throw_type(
+                &ctx,
+                "Failed to construct 'Request': invalid priority value",
+            ));
         }
     }
 
@@ -408,6 +610,29 @@ fn assign_request<'js>(request: &mut Request<'js>, ctx: Ctx<'js>, obj: &Object<'
             } else {
                 BodyVariant::Provided(Some(body))
             };
+
+            if let BodyVariant::Provided(Some(value)) = &body {
+                if let Some(stream_obj) = value.as_object() {
+                    if stream_obj.contains_key("getReader")? {
+                        let is_locked = stream_obj
+                            .get_optional::<_, bool>("locked")?
+                            .unwrap_or(false);
+                        if is_locked {
+                            return Err(Exception::throw_type(
+                                &ctx,
+                                "Failed to construct 'Request': stream body is locked",
+                            ));
+                        }
+                        if request.keepalive {
+                            return Err(Exception::throw_type(
+                                &ctx,
+                                "Failed to construct 'Request': keepalive cannot be used with stream body",
+                            ));
+                        }
+                    }
+                }
+            }
+
             request.body = RwLock::new(body);
         }
     }
@@ -424,6 +649,33 @@ fn assign_request<'js>(request: &mut Request<'js>, ctx: Ctx<'js>, obj: &Object<'
                 .unwrap_or_else(|| Null.into_js(&ctx).unwrap()),
             guard,
         )?;
+
+        for forbidden in [
+            "accept-charset",
+            "accept-encoding",
+            "access-control-request-headers",
+            "access-control-request-method",
+            "connection",
+            "content-length",
+            "cookie",
+            "cookie2",
+            "date",
+            "dnt",
+            "expect",
+            "host",
+            "keep-alive",
+            "origin",
+            "referer",
+            "te",
+            "trailer",
+            "transfer-encoding",
+            "upgrade",
+            "via",
+            "set-cookie",
+        ] {
+            headers.delete(ctx.clone(), forbidden.to_string())?;
+        }
+
         if !headers.has(ctx.clone(), HEADERS_KEY_CONTENT_TYPE.into())? {
             if let Some(value) = content_type {
                 headers.set(

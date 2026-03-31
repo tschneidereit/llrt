@@ -1,8 +1,10 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+use std::cell::RefCell;
+
 use llrt_encoding::Encoder;
 use llrt_utils::{bytes::ObjectBytes, object::ObjectExt, result::ResultExt};
-use rquickjs::{atom::PredefinedAtom, function::Opt, Ctx, Object, Result};
+use rquickjs::{atom::PredefinedAtom, function::Opt, Ctx, Object, Result, Value};
 
 #[rquickjs::class]
 #[derive(rquickjs::class::Trace, rquickjs::JsLifetime)]
@@ -11,6 +13,8 @@ pub struct TextDecoder {
     encoder: Encoder,
     fatal: bool,
     ignore_bom: bool,
+    #[qjs(skip_trace)]
+    pending: RefCell<Vec<u8>>,
 }
 
 #[rquickjs::methods]
@@ -35,6 +39,7 @@ impl<'js> TextDecoder {
             encoder,
             fatal,
             ignore_bom,
+            pending: RefCell::new(Vec::new()),
         })
     }
 
@@ -58,8 +63,46 @@ impl<'js> TextDecoder {
         stringify!(TextDecoder)
     }
 
-    pub fn decode(&self, ctx: Ctx<'js>, bytes: ObjectBytes<'js>) -> Result<String> {
-        let bytes = bytes.as_bytes(&ctx)?;
+    pub fn decode(
+        &self,
+        ctx: Ctx<'js>,
+        input: Opt<Value<'js>>,
+        options: Opt<Value<'js>>,
+    ) -> Result<String> {
+        let mut stream = false;
+        if let Some(options) = options.0 {
+            if let Some(options) = options.as_object() {
+                if let Some(opt) = options.get_optional("stream")? {
+                    stream = opt;
+                }
+            }
+        }
+
+        let bytes = if let Some(input) = input.0 {
+            ObjectBytes::from(&ctx, &input)?
+        } else {
+            ObjectBytes::Vec(Vec::new())
+        };
+        let mut data = self.pending.borrow().clone();
+        data.extend_from_slice(bytes.as_bytes(&ctx)?);
+
+        if self.encoder == Encoder::Utf8 {
+            if stream {
+                return decode_utf8_streaming(&ctx, self.fatal, &self.pending, data);
+            }
+
+            self.pending.borrow_mut().clear();
+
+            return if self.fatal {
+                String::from_utf8(data).or_throw_type(&ctx, "")
+            } else {
+                Ok(String::from_utf8_lossy(&data).to_string())
+            };
+        }
+
+        self.pending.borrow_mut().clear();
+
+        let bytes = data.as_slice();
         let start_pos = if !self.ignore_bom {
             match (&self.encoder, bytes.get(..3)) {
                 (Encoder::Utf16le, Some([0xFF, 0xFE, ..])) => 2,
@@ -74,5 +117,40 @@ impl<'js> TextDecoder {
         self.encoder
             .encode_to_string(&bytes[start_pos..], !self.fatal)
             .or_throw_type(&ctx, "")
+    }
+}
+
+fn decode_utf8_streaming(
+    ctx: &Ctx<'_>,
+    fatal: bool,
+    pending: &RefCell<Vec<u8>>,
+    data: Vec<u8>,
+) -> Result<String> {
+    match std::str::from_utf8(&data) {
+        Ok(valid) => {
+            pending.borrow_mut().clear();
+            Ok(valid.to_string())
+        },
+        Err(err) if err.error_len().is_none() => {
+            let split = err.valid_up_to();
+            *pending.borrow_mut() = data[split..].to_vec();
+
+            let prefix = &data[..split];
+            if fatal {
+                std::str::from_utf8(prefix)
+                    .map(|s| s.to_string())
+                    .or_throw_type(ctx, "")
+            } else {
+                Ok(String::from_utf8_lossy(prefix).to_string())
+            }
+        },
+        Err(_) => {
+            pending.borrow_mut().clear();
+            if fatal {
+                String::from_utf8(data).or_throw_type(ctx, "")
+            } else {
+                Ok(String::from_utf8_lossy(&data).to_string())
+            }
+        },
     }
 }

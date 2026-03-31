@@ -1,6 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::SocketAddr;
+#[cfg(target_arch = "wasm32")]
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::result::Result as StdResult;
 
 use either::Either;
@@ -70,6 +73,23 @@ async fn lookup_host(
     family: i32,
     order: LookupOrder,
 ) -> StdResult<Vec<LookupValue>, std::io::Error> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return lookup_host_wasm(hostname, family, order);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return lookup_host_native(hostname, family, order).await;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn lookup_host_native(
+    hostname: &str,
+    family: i32,
+    order: LookupOrder,
+) -> StdResult<Vec<LookupValue>, std::io::Error> {
     let mut addrs = tokio::net::lookup_host((hostname, 0))
         .await?
         .filter_map(|addr| {
@@ -92,6 +112,59 @@ async fn lookup_host(
             None
         })
         .collect();
+    match order {
+        LookupOrder::Verbatim => Ok(addrs),
+        LookupOrder::Ipv4First => {
+            addrs.sort_by(|a, b| a.family.cmp(&b.family));
+            Ok(addrs)
+        },
+        LookupOrder::Ipv6First => {
+            addrs.sort_by(|a, b| b.family.cmp(&a.family));
+            Ok(addrs)
+        },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn lookup_host_wasm(
+    hostname: &str,
+    family: i32,
+    order: LookupOrder,
+) -> StdResult<Vec<LookupValue>, std::io::Error> {
+    let mut addrs: Vec<LookupValue> = Vec::new();
+
+    if let Ok(ip) = hostname.parse::<IpAddr>() {
+        match ip {
+            IpAddr::V4(ipv4) if matches!(family, 0 | 4) => addrs.push(LookupValue {
+                address: ipv4.to_string(),
+                family: 4,
+            }),
+            IpAddr::V6(ipv6) if matches!(family, 0 | 6) => addrs.push(LookupValue {
+                address: ipv6.to_string(),
+                family: 6,
+            }),
+            _ => {},
+        }
+    } else if hostname.eq_ignore_ascii_case("localhost") {
+        if matches!(family, 0 | 4) {
+            addrs.push(LookupValue {
+                address: Ipv4Addr::LOCALHOST.to_string(),
+                family: 4,
+            });
+        }
+        if matches!(family, 0 | 6) {
+            addrs.push(LookupValue {
+                address: Ipv6Addr::LOCALHOST.to_string(),
+                family: 6,
+            });
+        }
+    } else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Name or service not known (WASI dns hostname lookup not yet supported)",
+        ));
+    }
+
     match order {
         LookupOrder::Verbatim => Ok(addrs),
         LookupOrder::Ipv4First => {

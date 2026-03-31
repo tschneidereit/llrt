@@ -134,6 +134,8 @@ make test-wasm-network
 - Experimental target; behavior may change
 - `compile` CLI command is not supported in the WASI build
 - The built-in `llrt test` flow depends on modules/features not currently included in WASI mode
+- `node:dns.lookup` is currently limited to `localhost` and literal IPs in WASI mode
+- `node:net` and `node:dgram` are not yet enabled in WASI mode on this toolchain
 
 ## Testing & ensuring compatibility
 
@@ -182,7 +184,7 @@ The test runner also has support for filters. Using filters is as simple as addi
 | node:crypto                                      | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
 | node:dgram                                       | ✔︎     | ✘      | ✘           |
 | node:diagnostics_channel                         | ✔︎     | ✘      | ✘           |
-| node:dns                                         | ✔︎     | ✔︎⚠️  | ✘           |
+| node:dns                                         | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
 | node:events                                      | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
 | node:fs                                          | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |
 | node:fs/promises                                 | ✔︎     | ✔︎⚠️  | ✔︎⚠️        |

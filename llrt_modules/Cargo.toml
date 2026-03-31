@@ -76,6 +76,7 @@ base-wasm = [
   "buffer",
   "console",
   "crypto",
+  "dns",
   "events",
   "exceptions",
   "fetch-wasm",

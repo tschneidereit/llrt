@@ -23,6 +23,36 @@ pub const HEADERS_KEY_CONTENT_TYPE: &str = "content-type";
 
 type ImmutableString = Rc<str>;
 
+fn is_forbidden_request_header_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("proxy-")
+        || lower.starts_with("sec-")
+        || matches!(
+            lower.as_str(),
+            "accept-charset"
+                | "accept-encoding"
+                | "access-control-request-headers"
+                | "access-control-request-method"
+                | "connection"
+                | "content-length"
+                | "cookie"
+                | "cookie2"
+                | "date"
+                | "dnt"
+                | "expect"
+                | "host"
+                | "keep-alive"
+                | "origin"
+                | "referer"
+                | "te"
+                | "trailer"
+                | "transfer-encoding"
+                | "upgrade"
+                | "via"
+                | "set-cookie"
+        )
+}
+
 // https://fetch.spec.whatwg.org/#concept-headers-guard
 #[derive(Clone, Default, PartialEq)]
 pub enum HeadersGuard {
@@ -61,9 +91,18 @@ impl Headers {
     }
 
     pub fn append<'js>(&mut self, ctx: Ctx<'js>, key: String, value: Value<'js>) -> Result<()> {
+        if self.guard == HeadersGuard::Immutable {
+            return Err(Exception::throw_type(&ctx, "Headers are immutable"));
+        }
+
         let key: ImmutableString = key.to_lowercase().into();
         if !is_http_header_name(&key) {
             return Err(Exception::throw_type(&ctx, "Invalid key"));
+        }
+        if matches!(self.guard, HeadersGuard::Request | HeadersGuard::RequestNoCors)
+            && is_forbidden_request_header_name(&key)
+        {
+            return Ok(());
         }
 
         let mut value = coerce_to_string(&ctx, value)?;
@@ -152,9 +191,18 @@ impl Headers {
     }
 
     pub fn set<'js>(&mut self, ctx: Ctx<'js>, key: String, value: Value<'js>) -> Result<()> {
+        if self.guard == HeadersGuard::Immutable {
+            return Err(Exception::throw_type(&ctx, "Headers are immutable"));
+        }
+
         let key: ImmutableString = key.to_lowercase().into();
         if !is_http_header_name(&key) {
             return Err(Exception::throw_type(&ctx, "Invalid key"));
+        }
+        if matches!(self.guard, HeadersGuard::Request | HeadersGuard::RequestNoCors)
+            && is_forbidden_request_header_name(&key)
+        {
+            return Ok(());
         }
 
         let mut value = coerce_to_string(&ctx, value)?;
@@ -183,6 +231,10 @@ impl Headers {
     }
 
     pub fn delete<'js>(&mut self, ctx: Ctx<'js>, key: String) -> Result<()> {
+        if self.guard == HeadersGuard::Immutable {
+            return Err(Exception::throw_type(&ctx, "Headers are immutable"));
+        }
+
         let key: ImmutableString = key.to_lowercase().into();
         if !is_http_header_name(&key) {
             return Err(Exception::throw_type(&ctx, "Invalid key"));
@@ -282,14 +334,27 @@ impl Headers {
         map: BTreeMap<String, Coerced<String>>,
         guard: HeadersGuard,
     ) -> Self {
+        let guard_ref = guard.clone();
         let headers = map
             .into_iter()
             .filter_map(|(k, v)| {
                 if !is_http_header_name(&k) {
                     return None;
                 }
+                if matches!(guard_ref, HeadersGuard::Request | HeadersGuard::RequestNoCors)
+                    && is_forbidden_request_header_name(&k)
+                {
+                    return None;
+                }
                 let mut value = v.0;
                 let _ = normalize_header_value_inplace(ctx, &mut value);
+                if guard_ref == HeadersGuard::RequestNoCors {
+                    let val = value.split(',').next().unwrap_or("").trim();
+                    if !is_cors_safelisted_request_header(&k, val) {
+                        return None;
+                    }
+                    value = val.into();
+                }
                 Some((k.to_lowercase().into(), value.into()))
             })
             .collect::<Vec<(Rc<str>, Rc<str>)>>();
@@ -311,9 +376,23 @@ impl Headers {
                 if !is_http_header_name(&key) {
                     return Err(Exception::throw_type(ctx, "Invalid key"));
                 }
+                if matches!(guard, HeadersGuard::Request | HeadersGuard::RequestNoCors)
+                    && is_forbidden_request_header_name(&raw_key)
+                {
+                    continue;
+                }
 
                 let raw_value = array_entry.get::<Value>(1)?;
-                let value: ImmutableString = coerce_to_string(ctx, raw_value)?.into();
+                let mut normalized = coerce_to_string(ctx, raw_value)?;
+                normalize_header_value_inplace(ctx, &mut normalized)?;
+                if guard == HeadersGuard::RequestNoCors {
+                    let val = normalized.split(',').next().unwrap_or("").trim();
+                    if !is_cors_safelisted_request_header(&raw_key, val) {
+                        continue;
+                    }
+                    normalized = val.into();
+                }
+                let value: ImmutableString = normalized.into();
                 if !is_http_header_value(&value) {
                     return Err(Exception::throw_type(ctx, "Invalid value of key"));
                 }

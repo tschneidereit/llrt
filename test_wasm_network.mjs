@@ -1,6 +1,30 @@
 // Focused WASI network smoke checks
 const results = [];
 
+// dns.lookup localhost
+try {
+    const dns = await import('node:dns');
+    const result = await new Promise((resolve, reject) => {
+        dns.lookup('localhost', (err, address, family) => {
+            if (err) reject(err);
+            else resolve({ address, family });
+        });
+    });
+    results.push(['dns.lookup localhost', result.family === 4 || result.family === 6]);
+} catch (e) { results.push(['dns.lookup localhost', false, e.message]); }
+
+// dns.lookup localhost ipv4
+try {
+    const dns = await import('node:dns');
+    const result = await new Promise((resolve, reject) => {
+        dns.lookup('localhost', 4, (err, address, family) => {
+            if (err) reject(err);
+            else resolve({ address, family });
+        });
+    });
+    results.push(['dns.lookup localhost v4', result.family === 4]);
+} catch (e) { results.push(['dns.lookup localhost v4', false, e.message]); }
+
 // fetch GET
 try {
     const r = await fetch('https://httpbin.org/get');
